@@ -797,7 +797,7 @@ async function handleApi(req, res, url) {
 
   if (req.method === 'PUT' && url.pathname === '/api/state') {
     if (!requireAdmin(req, res)) return;
-    const body = await readBody(req, 16 * 1024 * 1024);
+    const body = await readBody(req, 32 * 1024 * 1024);
     if (!body.settings || !Array.isArray(body.letters)) return sendJson(res, 400, { error: 'Invalid portal state.' });
     let signedPdf = null;
     if (body.signedPdf) {
@@ -835,6 +835,15 @@ async function handleApi(req, res, url) {
       }
       const currentLetters = JSON.parse(db.prepare('SELECT letters_json FROM portal_state WHERE id = 1').get().letters_json);
       const currentById = new Map(currentLetters.map((letter) => [String(letter.id), letter]));
+      const missingSignedPdf = body.letters.some((letter) => {
+        const previous = currentById.get(String(letter.id));
+        return letter.status === 'dispatched' && (!previous || previous.status !== 'dispatched') &&
+          (!signedPdf || signedPdf.letterId !== String(letter.id));
+      });
+      if (missingSignedPdf) {
+        db.exec('ROLLBACK');
+        return sendJson(res, 400, { error: 'Attach the signed letter PDF when dispatching a letter.' });
+      }
       const missingPortalScreenshot = body.letters.some((letter) => {
         const previous = currentById.get(String(letter.id));
         return letter.fromSection === 'Tech 8 - Warranty' && letter.status === 'dispatched' &&

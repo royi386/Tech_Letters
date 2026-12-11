@@ -1748,8 +1748,8 @@
       '<input type="datetime-local" name="dispatchedAt" value="' + esc(localDateTimeValue(Date.now())) + '" required></label>' +
       '<label class="field"><span>Dispatch reference (optional)</span>' +
       '<input name="dispatchRef" value="' + esc(l.dispatchRef || '') + '" autocomplete="off" placeholder="e-Dispatch / post ref."></label>' +
-      '<label class="field span-2"><span>Signed letter PDF (optional, up to 8 MB)</span>' +
-      '<input type="file" name="signedPdf" accept=".pdf,application/pdf"></label>' +
+      '<label class="field span-2"><span>Signed letter PDF (required, up to 8 MB)</span>' +
+      '<input type="file" name="signedPdf" accept=".pdf,application/pdf" required></label>' +
       '<label class="field span-2"><span>Note (optional)</span>' +
       '<textarea name="note" rows="2" placeholder="Address, acknowledgement details…"></textarea></label>' +
       '</div>' +
@@ -1768,8 +1768,9 @@
         var note = String(fd.get('note') || '').trim();
         var fileInput = form.querySelector('input[name="signedPdf"]');
         var file = fileInput && fileInput.files && fileInput.files[0];
-        if (file && !/\.pdf$/i.test(file.name)) { formError(form, 'Choose a PDF file for the signed letter.'); return; }
-        if (file && file.size > 8 * 1024 * 1024) { formError(form, 'The signed PDF must be no larger than 8 MB.'); return; }
+        if (!file) { formError(form, 'Choose the signed letter PDF before dispatching.'); return; }
+        if (!/\.pdf$/i.test(file.name)) { formError(form, 'Choose a PDF file for the signed letter.'); return; }
+        if (file.size > 8 * 1024 * 1024) { formError(form, 'The signed PDF must be no larger than 8 MB.'); return; }
 
         function saveDispatch(signedPdf) {
           var currentLetter = byId(id);
@@ -1777,19 +1778,22 @@
             formError(form, 'This letter changed while the dispatch form was open. Reopen it and try again.');
             return;
           }
+          var previous = cloneValue(currentLetter);
           currentLetter.dispatchMode = mode;
           currentLetter.dispatchRef = String(fd.get('dispatchRef') || '').trim();
           currentLetter.dispatchedAt = new Date(dispatchedMs).toISOString();
           currentLetter.stageSince = currentLetter.dispatchedAt;
           currentLetter.status = 'dispatched';
           currentLetter.updatedAt = nowISO();
-          var notes = [note, signedPdf ? 'Signed PDF attached: ' + signedPdf.name : ''].filter(Boolean).join(' · ');
+          var notes = [note, 'Signed PDF attached: ' + signedPdf.name].filter(Boolean).join(' · ');
           logEvent(currentLetter, 'Dispatched via ' + mode, { note: notes });
-          var extra = signedPdf ? { signedPdf: { letterId: currentLetter.id, name: signedPdf.name, data: signedPdf.data } } : null;
-          finish('Dispatch recorded — ' + mode, extra);
+          finish('Dispatch recorded — ' + mode, {
+            signedPdf: { letterId: currentLetter.id, name: signedPdf.name, data: signedPdf.data }
+          }).then(function (saved) {
+            if (!saved) Object.assign(currentLetter, previous);
+          });
         }
 
-        if (!file) { saveDispatch(null); return; }
         var reader = new FileReader();
         reader.onload = function () { saveDispatch({ name: file.name, data: reader.result }); };
         reader.onerror = function () { formError(form, 'The signed PDF could not be read.'); };
@@ -1881,8 +1885,10 @@
       '<label class="field"><span>Dispatch reference (optional)</span><input name="dispatchRef"></label>' +
       '<label class="field span-2"><span>Portal page screenshot (PNG or JPG, up to 8 MB)</span>' +
       '<input type="file" name="portalScreenshot" accept=".png,.jpg,.jpeg,image/png,image/jpeg" required></label>' +
+      '<label class="field span-2"><span>Signed letter PDF (required, up to 8 MB)</span>' +
+      '<input type="file" name="signedPdf" accept=".pdf,application/pdf" required></label>' +
       '<label class="field span-2"><span>Note (optional)</span><textarea name="note" rows="2"></textarea></label>' +
-      '</div><p class="form-note">The screenshot is required and will be retained with the letter and its backup.</p>' +
+      '</div><p class="form-note">Both the portal screenshot and signed letter PDF are required and will be retained with the letter and its backup.</p>' +
       '<p class="form-error" data-form-error hidden></p></div>' +
       '<div class="modal-foot"><button class="btn" type="button" data-action="close-modal">Cancel</button>' +
       '<button class="btn btn-primary" type="submit">Record dispatch</button></div></form>', function (fd, form) {
@@ -1890,20 +1896,39 @@
         var dispatchedMs = fromDateTimeInput(String(fd.get('dispatchedAt') || ''));
         var fileInput = form.querySelector('input[name="portalScreenshot"]');
         var file = fileInput && fileInput.files && fileInput.files[0];
+        var signedPdfInput = form.querySelector('input[name="signedPdf"]');
+        var signedPdfFile = signedPdfInput && signedPdfInput.files && signedPdfInput.files[0];
         if (!current || !isWarrantyLetter(current) || current.status !== 'portal_accepted') {
           formError(form, 'This letter changed while the dispatch form was open. Reopen it and try again.');
           return;
         }
         if (dispatchedMs == null) { formError(form, 'Enter the date and time of dispatch.'); return; }
         if (!file) { formError(form, 'Choose the portal page screenshot before dispatching.'); return; }
+        if (!signedPdfFile) { formError(form, 'Choose the signed letter PDF before dispatching.'); return; }
         if (!/\.(png|jpe?g)$/i.test(file.name) || (file.type !== 'image/png' && file.type !== 'image/jpeg')) {
           formError(form, 'Choose a PNG or JPG screenshot.');
           return;
         }
         if (file.size > 8 * 1024 * 1024) { formError(form, 'The screenshot must be no larger than 8 MB.'); return; }
+        if (!/\.pdf$/i.test(signedPdfFile.name)) { formError(form, 'Choose a PDF file for the signed letter.'); return; }
+        if (signedPdfFile.size > 8 * 1024 * 1024) { formError(form, 'The signed PDF must be no larger than 8 MB.'); return; }
 
-        var reader = new FileReader();
-        reader.onload = function () {
+        function readFile(fileToRead, errorMessage) {
+          return new Promise(function (resolve, reject) {
+            var reader = new FileReader();
+            reader.onload = function () {
+              if (typeof reader.result !== 'string') { reject(new Error(errorMessage)); return; }
+              resolve(reader.result);
+            };
+            reader.onerror = function () { reject(new Error(errorMessage)); };
+            reader.readAsDataURL(fileToRead);
+          });
+        }
+
+        Promise.all([
+          readFile(file, 'The portal screenshot could not be read.'),
+          readFile(signedPdfFile, 'The signed PDF could not be read.')
+        ]).then(function (fileData) {
           var previous = cloneValue(current);
           current.dispatchMode = 'Portal';
           current.dispatchRef = String(fd.get('dispatchRef') || '').trim();
@@ -1912,16 +1937,18 @@
           current.status = 'dispatched';
           current.updatedAt = nowISO();
           logEvent(current, 'Dispatched via Portal', {
-            note: [String(fd.get('note') || '').trim(), 'Portal screenshot attached: ' + file.name].filter(Boolean).join(' · ')
+            note: [String(fd.get('note') || '').trim(), 'Portal screenshot attached: ' + file.name,
+              'Signed PDF attached: ' + signedPdfFile.name].filter(Boolean).join(' · ')
           });
           finish('Tech 8 - Warranty letter dispatched', {
-            portalScreenshot: { letterId: current.id, name: file.name, type: file.type, data: reader.result }
+            portalScreenshot: { letterId: current.id, name: file.name, type: file.type, data: fileData[0] },
+            signedPdf: { letterId: current.id, name: signedPdfFile.name, data: fileData[1] }
           }).then(function (saved) {
             if (!saved) Object.assign(current, previous);
           });
-        };
-        reader.onerror = function () { formError(form, 'The portal screenshot could not be read.'); };
-        reader.readAsDataURL(file);
+        }).catch(function (err) {
+          formError(form, err.message || 'The dispatch attachments could not be read.');
+        });
       });
   }
 

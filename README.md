@@ -5,7 +5,7 @@ sections, through drafting and signature, until they are dispatched.
 
 **Tech 8 - Warranty** letters use a separate workflow: received, draft preparation, portal upload,
 portal accepted or rejected (rejections return to draft preparation), then dispatch with a required
-portal-page screenshot.
+portal-page screenshot and signed letter PDF.
 
 - **`index.html` — status board.** Read-only view of where every letter is right now.
 - **`admin.html` — admin console.** The register: enter letters, move them, dispatch them.
@@ -110,7 +110,8 @@ The standard workflow below applies to all sections except **Tech 8 - Warranty**
 - **Draft sent in e-office** is optional; the signature can be recorded directly while the letter is with the officer.
 - **Return to With officer** moves an e-office draft back to the named officer and retains the e-office movement in history.
 - **Return to With officer** clears the current signature date but retains the prior signature event in the movement history.
-- **Record dispatch** asks for the route, the date and time, and an optional dispatch reference.
+- **Record dispatch** asks for the route, the date and time, a signed letter PDF, and an optional
+  dispatch reference.
 - **48-hour rule:** a dispatched letter leaves the status board exactly 48 hours after the
   dispatch date and time entered. It is not deleted — the admin console keeps it, and ticking
   **Show archive (over 48 hrs)** shows it there. Searching the board also includes archived
