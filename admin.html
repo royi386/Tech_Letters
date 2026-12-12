@@ -50,6 +50,20 @@
         <h2 class="section-title">Letter register</h2>
         <p class="section-sub" data-region="admin-count"></p>
       </div>
+    </div>
+
+    <div class="admin-register-controls">
+      <div class="admin-tabs" role="group" aria-label="Letter register views">
+        <button class="admin-tab is-active" type="button" data-admin-tab="open" aria-pressed="true">
+          Open letters <span data-region="open-count">0</span>
+        </button>
+        <button class="admin-tab" type="button" data-admin-tab="dispatched" aria-pressed="false">
+          Dispatched letters <span data-region="dispatched-count">0</span>
+        </button>
+      </div>
+      <button class="btn btn-tiny admin-sort" type="button" data-admin-sort aria-label="Change sort order">
+        Sort: Newest first
+      </button>
       <div class="admin-actions">
         <button class="btn" type="button" data-action="settings" data-admin-only hidden>Settings &amp; backup</button>
         <button class="btn btn-primary" type="button" data-action="new-letter">
@@ -57,18 +71,6 @@
           New letter
         </button>
       </div>
-    </div>
-
-    <div class="admin-tabs" role="group" aria-label="Letter register views">
-      <button class="admin-tab is-active" type="button" data-admin-tab="open" aria-pressed="true">
-        Open letters <span data-region="open-count">0</span>
-      </button>
-      <button class="admin-tab" type="button" data-admin-tab="dispatched" aria-pressed="false">
-        Dispatched letters <span data-region="dispatched-count">0</span>
-      </button>
-      <button class="btn btn-tiny admin-sort" type="button" data-admin-sort aria-label="Change sort order">
-        Sort: Newest first
-      </button>
     </div>
 
     <section class="panel toolbar" aria-label="Filter the register">

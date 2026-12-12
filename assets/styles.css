@@ -618,10 +618,14 @@ dialog.modal[open]{display:flex;flex-direction:column;animation:pop .16s ease-ou
 }
 .section-title{font-size:20px;font-weight:750;letter-spacing:-.01em}
 .section-sub{font-size:12.8px;color:var(--muted);margin-top:3px}
-.admin-actions{display:flex;gap:9px;flex-wrap:wrap}
-.admin-tabs{display:flex;gap:6px;border-bottom:1px solid var(--line);margin:14px 0 12px}
+.admin-register-controls{
+  display:flex;align-items:center;gap:8px;max-width:100%;margin:14px 0 12px;
+  overflow-x:auto;border-bottom:1px solid var(--line);
+}
+.admin-actions{display:flex;gap:9px;flex:none;flex-wrap:nowrap;margin-left:auto}
+.admin-tabs{display:flex;flex:none;gap:6px;margin:0}
 .admin-tab{
-  display:inline-flex;align-items:center;gap:8px;min-height:40px;padding:0 12px;
+  display:inline-flex;align-items:center;gap:8px;flex:none;min-height:40px;padding:0 12px;
   border:0;border-bottom:2px solid transparent;background:transparent;color:var(--muted);
   font-size:13px;font-weight:650;cursor:pointer;
 }
@@ -632,7 +636,7 @@ dialog.modal[open]{display:flex;flex-direction:column;animation:pop .16s ease-ou
   color:var(--muted);font-size:11px;font-variant-numeric:tabular-nums;text-align:center;
 }
 .admin-tab:focus-visible{outline-offset:-3px}
-.admin-tabs .admin-sort{margin-left:auto;align-self:center}
+.admin-sort{flex:none}
 
 .table-panel{overflow:hidden}
 .data-table{width:100%;border-collapse:collapse;font-size:13.3px}
