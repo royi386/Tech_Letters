@@ -632,6 +632,7 @@ dialog.modal[open]{display:flex;flex-direction:column;animation:pop .16s ease-ou
   color:var(--muted);font-size:11px;font-variant-numeric:tabular-nums;text-align:center;
 }
 .admin-tab:focus-visible{outline-offset:-3px}
+.admin-tabs .admin-sort{margin-left:auto;align-self:center}
 
 .table-panel{overflow:hidden}
 .data-table{width:100%;border-collapse:collapse;font-size:13.3px}

@@ -2854,6 +2854,7 @@
 
   var af = { q: '', status: '', section: '', officer: '' };
   var adminTab = 'open';
+  var adminSortNewest = { open: false, dispatched: true };
 
   function wireManagementPage() {
     var form = $('#add-section-form');
@@ -2874,6 +2875,11 @@
     if (section) section.addEventListener('change', function () { af.section = section.value; renderAdminTable(); });
     var officer = $('#a-officer');
     if (officer) officer.addEventListener('change', function () { af.officer = officer.value; renderAdminTable(); });
+    var sortButton = $('[data-admin-sort]');
+    if (sortButton) sortButton.addEventListener('click', function () {
+      adminSortNewest[adminTab] = !adminSortNewest[adminTab];
+      renderAdminTable();
+    });
     $$('[data-admin-tab]').forEach(function (button) {
       button.addEventListener('click', function () {
         adminTab = button.getAttribute('data-admin-tab') === 'dispatched' ? 'dispatched' : 'open';
@@ -2919,8 +2925,24 @@
     });
     var filtered = applyFilters(list, af);
     filtered.sort(function (a, b) {
-      return (parseISO(a.createdAt) || 0) - (parseISO(b.createdAt) || 0) || String(a.id).localeCompare(String(b.id));
+      var aDate = adminTab === 'dispatched'
+        ? (parseISO(a.dispatchedAt) || parseISO(a.stageSince) || 0)
+        : (parseISO(a.createdAt) || 0);
+      var bDate = adminTab === 'dispatched'
+        ? (parseISO(b.dispatchedAt) || parseISO(b.stageSince) || 0)
+        : (parseISO(b.createdAt) || 0);
+      var byDate = adminSortNewest[adminTab] ? bDate - aDate : aDate - bDate;
+      return byDate || String(a.id).localeCompare(String(b.id));
     });
+
+    var sortButton = $('[data-admin-sort]');
+    if (sortButton) {
+      var currentOrder = adminSortNewest[adminTab] ? 'newest' : 'oldest';
+      var nextOrder = adminSortNewest[adminTab] ? 'oldest' : 'newest';
+      sortButton.textContent = 'Sort: ' + (currentOrder === 'newest' ? 'Newest' : 'Oldest') + ' first';
+      sortButton.setAttribute('aria-label', 'Change sort order to ' + nextOrder + ' first');
+      sortButton.title = 'Currently sorted ' + currentOrder + ' first';
+    }
 
     var openTab = $('[data-admin-tab="open"]');
     var dispatchedTab = $('[data-admin-tab="dispatched"]');
