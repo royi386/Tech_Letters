@@ -84,6 +84,21 @@ db.exec(`
     data BLOB NOT NULL,
     created_at TEXT NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS audit_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    occurred_at TEXT NOT NULL,
+    actor_id TEXT,
+    actor_username_cipher TEXT,
+    actor_role TEXT NOT NULL,
+    action TEXT NOT NULL,
+    page TEXT NOT NULL,
+    target_type TEXT,
+    target_id TEXT,
+    target_label TEXT,
+    result_code INTEGER NOT NULL,
+    details_json TEXT NOT NULL DEFAULT '{}'
+  );
+  CREATE INDEX IF NOT EXISTS audit_events_occurred_at_idx ON audit_events (occurred_at DESC, id DESC);
   INSERT OR IGNORE INTO portal_state (id, settings_json, letters_json, initialized)
     VALUES (1, '{}', '[]', 0);
 `);
@@ -359,6 +374,228 @@ function sessionAccount(req) {
     role: row.role,
     sectionName: row.section_name || ''
   };
+}
+
+function recordAuditEvent(event, actor, resultCode) {
+  const username = actor && actor.username ? actor.username : event.actorUsername || '';
+  const role = actor && actor.role ? (actor.isMainAdmin ? 'main_admin' : actor.role) : event.actorRole || 'guest';
+  db.prepare(`INSERT INTO audit_events
+    (occurred_at, actor_id, actor_username_cipher, actor_role, action, page, target_type,
+      target_id, target_label, result_code, details_json)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    .run(
+      new Date().toISOString(),
+      actor && actor.id ? actor.id : null,
+      username ? encryptUsername(username) : null,
+      role,
+      event.action,
+      event.page || 'unknown',
+      event.targetType || null,
+      event.targetId || null,
+      event.targetLabel || null,
+      resultCode,
+      JSON.stringify(event.details || {})
+    );
+}
+
+function auditEventForRequest(method, pathname) {
+  const pageNames = {
+    '/': 'status board',
+    '/index.html': 'status board',
+    '/admin.html': 'admin console',
+    '/management.html': 'management',
+    '/section.html': 'section portal'
+  };
+  if (method === 'GET' && pageNames[pathname]) {
+    return { action: 'Viewed page', page: pageNames[pathname] };
+  }
+  if (method === 'POST' && pathname === '/api/login') return { action: 'Signed in', page: 'sign in' };
+  if (method === 'POST' && pathname === '/api/logout') return { action: 'Signed out', page: 'account' };
+  if (method === 'POST' && pathname === '/api/change-password') return { action: 'Changed password', page: 'account' };
+  if (method === 'GET' && pathname === '/api/backup') return { action: 'Downloaded backup', page: 'admin console' };
+  if (method === 'PUT' && pathname === '/api/backup') return { action: 'Restored backup', page: 'admin console' };
+  if (method === 'PUT' && pathname === '/api/state') return { action: 'Saved portal changes', page: 'admin console', targetType: 'portal' };
+  if (method === 'POST' && pathname === '/api/submissions') return { action: 'Submitted letter', page: 'section portal', targetType: 'letter' };
+  const submissionMatch = pathname.match(/^\/api\/submissions\/([a-z0-9-]+)$/i);
+  if (submissionMatch && method === 'PATCH') {
+    return { action: 'Updated letter submission', page: 'section portal', targetType: 'letter', targetId: submissionMatch[1] };
+  }
+  if (submissionMatch && method === 'DELETE') {
+    return { action: 'Deleted letter submission', page: 'section portal', targetType: 'letter', targetId: submissionMatch[1] };
+  }
+  const letterFileMatch = pathname.match(/^\/api\/letters\/([a-z0-9-]+)\/(attachment|word-document|signed-pdf|portal-screenshot)$/i);
+  if (letterFileMatch && method === 'GET') {
+    const fileActions = {
+      attachment: 'Downloaded source letter',
+      'word-document': 'Downloaded Word document',
+      'signed-pdf': 'Downloaded signed PDF',
+      'portal-screenshot': 'Viewed portal dispatch screenshot'
+    };
+    return {
+      action: fileActions[letterFileMatch[2]],
+      page: 'letter details',
+      targetType: 'letter',
+      targetId: letterFileMatch[1]
+    };
+  }
+  if (method === 'GET' && pathname === '/api/accounts') return { action: 'Viewed accounts', page: 'management' };
+  if (method === 'GET' && pathname === '/api/drafters') return { action: 'Viewed administrator list', page: 'management' };
+  if (method === 'PATCH' && pathname === '/api/main-admin') {
+    return { action: 'Updated Main admin account', page: 'management', targetType: 'account', targetLabel: 'Main admin' };
+  }
+  if (method === 'POST' && pathname === '/api/accounts') return { action: 'Created account', page: 'management', targetType: 'account' };
+  const accountMatch = pathname.match(/^\/api\/accounts\/([a-f0-9-]+)$/i);
+  if (accountMatch && method === 'PATCH') {
+    return { action: 'Updated account', page: 'management', targetType: 'account', targetId: accountMatch[1] };
+  }
+  if (accountMatch && method === 'DELETE') {
+    return { action: 'Removed account', page: 'management', targetType: 'account', targetId: accountMatch[1] };
+  }
+  return null;
+}
+
+function attachAuditTracking(req, res, url) {
+  const event = auditEventForRequest(req.method, url.pathname);
+  if (!event) return;
+  req.auditEvent = event;
+  req.auditUser = sessionAccount(req);
+  res.once('finish', () => {
+    const queuedEvents = res.statusCode < 400 && Array.isArray(req.auditEvents) ? req.auditEvents : [];
+    const events = queuedEvents.length ? queuedEvents : [event];
+    let actor = req.auditActor || req.auditUser || null;
+    if (!actor && req.auditAttemptedUsername) {
+      actor = { username: req.auditAttemptedUsername, role: 'unverified' };
+    }
+    for (const item of events) {
+      try {
+        recordAuditEvent(Object.assign({}, event, item), actor, res.statusCode);
+      } catch (err) {
+        console.error('Could not write portal activity to the audit log.', err);
+      }
+    }
+  });
+}
+
+function queueAuditEvent(req, event) {
+  if (!Array.isArray(req.auditEvents)) req.auditEvents = [];
+  req.auditEvents.push(event);
+}
+
+function stableAuditValue(value) {
+  if (Array.isArray(value)) return '[' + value.map(stableAuditValue).join(',') + ']';
+  if (value && typeof value === 'object') {
+    return '{' + Object.keys(value).sort().map((key) =>
+      JSON.stringify(key) + ':' + stableAuditValue(value[key])).join(',') + '}';
+  }
+  return JSON.stringify(value);
+}
+
+function letterAuditValue(letter) {
+  const value = Object.assign({}, letter);
+  delete value.signedPdfName;
+  delete value.portalScreenshotName;
+  return value;
+}
+
+function portalChangeAuditEvents(previousSettings, previousLetters, nextSettings, nextLetters) {
+  const events = [];
+  const previousById = new Map(previousLetters.map((letter) => [String(letter.id), letter]));
+  const nextById = new Map(nextLetters.map((letter) => [String(letter.id), letter]));
+  let letterChanges = 0;
+
+  for (const [id, letter] of previousById) {
+    if (!nextById.has(id)) {
+      letterChanges++;
+      events.push({
+        action: 'Deleted letter',
+        page: 'admin console',
+        targetType: 'letter',
+        targetId: id,
+        targetLabel: letter.refNo || id
+      });
+    }
+  }
+  for (const [id, letter] of nextById) {
+    const previous = previousById.get(id);
+    if (!previous) {
+      letterChanges++;
+      events.push({
+        action: 'Added letter',
+        page: 'admin console',
+        targetType: 'letter',
+        targetId: id,
+        targetLabel: letter.refNo || id
+      });
+    } else if (stableAuditValue(letterAuditValue(previous)) !== stableAuditValue(letterAuditValue(letter))) {
+      letterChanges++;
+      events.push({
+        action: previous.status === letter.status ? 'Updated letter' : 'Changed letter stage',
+        page: 'admin console',
+        targetType: 'letter',
+        targetId: id,
+        targetLabel: letter.refNo || id,
+        details: previous.status === letter.status ? {} : {
+          fromStatus: previous.status || '',
+          toStatus: letter.status || ''
+        }
+      });
+    }
+  }
+
+  const previousSections = new Set(previousSettings.sections || []);
+  const nextSections = new Set(nextSettings.sections || []);
+  let sectionChanges = 0;
+  for (const section of previousSections) {
+    if (!nextSections.has(section)) {
+      sectionChanges++;
+      events.push({
+        action: 'Removed section',
+        page: 'admin console',
+        targetType: 'section',
+        targetLabel: section
+      });
+    }
+  }
+  for (const section of nextSections) {
+    if (!previousSections.has(section)) {
+      sectionChanges++;
+      events.push({
+        action: 'Added section',
+        page: 'admin console',
+        targetType: 'section',
+        targetLabel: section
+      });
+    }
+  }
+
+  const previousSettingsWithoutSections = Object.assign({}, previousSettings);
+  const nextSettingsWithoutSections = Object.assign({}, nextSettings);
+  delete previousSettingsWithoutSections.sections;
+  delete nextSettingsWithoutSections.sections;
+  if (stableAuditValue(previousSettingsWithoutSections) !== stableAuditValue(nextSettingsWithoutSections)) {
+    events.push({
+      action: 'Updated portal settings',
+      page: 'admin console',
+      targetType: 'portal',
+      targetLabel: 'Portal settings'
+    });
+  }
+
+  if (events.length > 50) {
+    return [{
+      action: 'Updated portal register',
+      page: 'admin console',
+      targetType: 'portal',
+      targetLabel: 'Bulk update',
+      details: { letterChanges, sectionChanges }
+    }];
+  }
+  return events.length ? events : [{
+    action: 'Saved portal changes',
+    page: 'admin console',
+    targetType: 'portal',
+    targetLabel: 'Letter register and settings'
+  }];
 }
 
 function requireLogin(req, res, mainAdminOnly) {
@@ -668,12 +905,14 @@ function accountByUsername(username) {
 function createAccount(username, password, isMainAdmin, role, sectionName) {
   const salt = crypto.randomBytes(16).toString('hex');
   const passwordHash = crypto.pbkdf2Sync(password, salt, PASSWORD_ITERATIONS, 32, 'sha256').toString('hex');
+  const id = isMainAdmin ? 'main-admin' : crypto.randomUUID();
   db.prepare(`INSERT INTO accounts
     (id, username_hash, username_cipher, password_salt, password_hash, is_main_admin, role, section_name, created_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-    .run(isMainAdmin ? 'main-admin' : crypto.randomUUID(), hashUsername(username), encryptUsername(username), salt,
+    .run(id, hashUsername(username), encryptUsername(username), salt,
       passwordHash, isMainAdmin ? 1 : 0, isMainAdmin ? 'admin' : role, isMainAdmin ? null : sectionName || null,
       new Date().toISOString());
+  return id;
 }
 
 async function handleApi(req, res, url) {
@@ -686,12 +925,22 @@ async function handleApi(req, res, url) {
 
   if (req.method === 'POST' && url.pathname === '/api/login') {
     const body = await readBody(req);
+    const username = String(body.username || '').trim();
+    req.auditAttemptedUsername = USERNAME_RE.test(username) ? username : '';
+    const loginPages = {
+      view: 'status board',
+      admin: 'admin console',
+      management: 'management',
+      section: 'section portal'
+    };
+    if (Object.prototype.hasOwnProperty.call(loginPages, body.page)) {
+      req.auditEvent.page = loginPages[body.page];
+    }
     const challenge = captchaChallenges.get(String(body.captchaId || ''));
     captchaChallenges.delete(String(body.captchaId || ''));
     if (!challenge || challenge.expires < Date.now() || challenge.code !== String(body.captcha || '').trim().toUpperCase()) {
       return sendJson(res, 400, { error: 'The verification code is incorrect. Try the new code.' });
     }
-    const username = String(body.username || '').trim();
     if (!USERNAME_RE.test(username)) return sendJson(res, 401, { error: 'Username or password is incorrect.' });
     const account = accountByUsername(username);
     const candidate = crypto.pbkdf2Sync(String(body.password || ''), account ? account.password_salt : 'unknown-user-salt',
@@ -699,6 +948,13 @@ async function handleApi(req, res, url) {
     if (!account || !safeEqualHex(candidate, account.password_hash)) {
       return sendJson(res, 401, { error: 'Username or password is incorrect.' });
     }
+    req.auditActor = {
+      id: account.id,
+      username: account.username,
+      isMainAdmin: !!account.is_main_admin,
+      role: account.role
+    };
+    req.auditAttemptedUsername = '';
     const token = crypto.randomBytes(32).toString('hex');
     const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
     db.prepare('INSERT INTO sessions (token_hash, account_id, expires_at) VALUES (?, ?, ?)')
@@ -733,6 +989,113 @@ async function handleApi(req, res, url) {
     const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
     db.prepare('UPDATE sessions SET expires_at = ? WHERE token_hash = ?').run(SESSION_EXPIRES_AT, tokenHash);
     return sendJson(res, 200, { user }, { 'set-cookie': sessionCookie(token) });
+  }
+
+  if (req.method === 'POST' && url.pathname === '/api/activity') {
+    const body = await readBody(req, 2048);
+    const actions = {
+      page_viewed: 'Viewed page',
+      search: 'Searched records',
+      filter_changed: 'Changed filters',
+      filters_cleared: 'Cleared filters',
+      tab_changed: 'Changed register tab',
+      sort_changed: 'Changed sort order',
+      letter_viewed: 'Viewed letter',
+      form_opened: 'Opened form',
+      theme_changed: 'Changed display theme',
+      csv_exported: 'Exported register as CSV'
+    };
+    const pageNames = {
+      view: 'status board',
+      admin: 'admin console',
+      management: 'management',
+      section: 'section portal'
+    };
+    const action = Object.prototype.hasOwnProperty.call(actions, body.action) ? actions[body.action] : '';
+    const page = Object.prototype.hasOwnProperty.call(pageNames, body.page) ? pageNames[body.page] : '';
+    if (!action || !page) return sendJson(res, 400, { error: 'Invalid activity entry.' });
+
+    const user = sessionAccount(req);
+    if (page === 'admin console' && (!user || user.role !== 'admin')) {
+      return sendJson(res, user ? 403 : 401, { error: 'Administrator access is required.' });
+    }
+    if (page === 'management' && (!user || !user.isMainAdmin)) {
+      return sendJson(res, user ? 403 : 401, { error: 'Main administrator access is required.' });
+    }
+    if (page === 'section portal' && (!user || user.role !== 'section_user')) {
+      return sendJson(res, user ? 403 : 401, { error: 'Section user access is required.' });
+    }
+
+    const details = {};
+    const fields = new Set(['q', 'status', 'section', 'officer', 'priority', 'delayed', 'archive']);
+    if (fields.has(body.field)) details.field = body.field;
+    if (body.tab === 'open' || body.tab === 'dispatched') details.tab = body.tab;
+    if (body.order === 'newest' || body.order === 'oldest') details.order = body.order;
+    const forms = new Set(['new_letter', 'edit_letter', 'edit_submission', 'settings', 'account', 'password']);
+    if (forms.has(body.form)) details.form = body.form;
+    if (body.theme === 'light' || body.theme === 'dark') details.theme = body.theme;
+
+    let targetType = null;
+    let targetId = null;
+    let targetLabel = null;
+    if (body.action === 'letter_viewed') {
+      targetId = typeof body.targetId === 'string' && /^[a-z0-9-]{1,80}$/i.test(body.targetId)
+        ? body.targetId
+        : '';
+      if (!targetId) return sendJson(res, 400, { error: 'Invalid letter activity entry.' });
+      const stateRow = db.prepare('SELECT letters_json FROM portal_state WHERE id = 1').get();
+      const letter = JSON.parse(stateRow.letters_json).find((item) => item.id === targetId);
+      if (!letter || (user && user.role === 'section_user' && !sectionCanAccessLetter(targetId, user))) {
+        return sendJson(res, 404, { error: 'Letter not found.' });
+      }
+      targetType = 'letter';
+      targetLabel = letter.refNo;
+    } else if (body.action === 'page_viewed') {
+      targetType = 'page';
+      targetLabel = page;
+    }
+    recordAuditEvent({ action, page, targetType, targetId, targetLabel, details }, user, 201);
+    return sendJson(res, 201, { ok: true });
+  }
+
+  if (req.method === 'GET' && url.pathname === '/api/audit') {
+    const user = requireAdmin(req, res);
+    if (!user) return;
+    const beforeValue = url.searchParams.get('before');
+    const before = beforeValue == null ? null : Number(beforeValue);
+    if (beforeValue != null && (!Number.isSafeInteger(before) || before < 1)) {
+      return sendJson(res, 400, { error: 'Invalid audit cursor.' });
+    }
+    recordAuditEvent({ action: 'Viewed activity log', page: 'admin console' }, user, 200);
+    const rows = before == null
+      ? db.prepare(`SELECT id, occurred_at, actor_id, actor_username_cipher, actor_role, action, page,
+          target_type, target_id, target_label, result_code, details_json
+        FROM audit_events ORDER BY id DESC LIMIT 51`).all()
+      : db.prepare(`SELECT id, occurred_at, actor_id, actor_username_cipher, actor_role, action, page,
+          target_type, target_id, target_label, result_code, details_json
+        FROM audit_events WHERE id < ? ORDER BY id DESC LIMIT 51`).all(before);
+    const hasMore = rows.length > 50;
+    const events = rows.slice(0, 50).map((row) => ({
+      id: row.id,
+      occurredAt: row.occurred_at,
+      actorId: row.actor_id,
+      actorUsername: row.actor_username_cipher
+        ? (row.actor_role === 'unverified' ? 'Unverified: ' : '') + decryptUsername(row.actor_username_cipher)
+        : 'Guest',
+      actorRole: row.actor_role,
+      action: row.action,
+      page: row.page,
+      targetType: row.target_type,
+      targetId: row.target_id,
+      targetLabel: row.target_label,
+      resultCode: row.result_code,
+      details: JSON.parse(row.details_json)
+    }));
+    return sendJson(res, 200, {
+      events,
+      hasMore,
+      nextBefore: hasMore && events.length ? events[events.length - 1].id : null
+    });
   }
 
   if (req.method === 'POST' && url.pathname === '/api/change-password') {
@@ -828,12 +1191,13 @@ async function handleApi(req, res, url) {
     const lettersForStorage = body.letters.map(({ signedPdfName, portalScreenshotName, ...letter }) => letter);
     db.exec('BEGIN IMMEDIATE');
     try {
-      const current = db.prepare('SELECT revision FROM portal_state WHERE id = 1').get();
+      const current = db.prepare('SELECT settings_json, letters_json, revision FROM portal_state WHERE id = 1').get();
       if (!Number.isInteger(body.revision) || body.revision !== current.revision) {
         db.exec('ROLLBACK');
         return sendJson(res, 409, { error: 'The register changed in another session. Reload the page before saving again.' });
       }
-      const currentLetters = JSON.parse(db.prepare('SELECT letters_json FROM portal_state WHERE id = 1').get().letters_json);
+      const currentSettings = JSON.parse(current.settings_json);
+      const currentLetters = JSON.parse(current.letters_json);
       const currentById = new Map(currentLetters.map((letter) => [String(letter.id), letter]));
       const missingSignedPdf = body.letters.some((letter) => {
         const previous = currentById.get(String(letter.id));
@@ -860,6 +1224,24 @@ async function handleApi(req, res, url) {
         db.exec('ROLLBACK');
         return sendJson(res, 409, { error: 'Reassign or remove section users before removing their section.' });
       }
+      const auditEvents = portalChangeAuditEvents(currentSettings, currentLetters, body.settings, body.letters);
+      if (auditEvents.length === 1 && auditEvents[0].action === 'Saved portal changes' &&
+          (sourcePdf || signedPdf || portalScreenshot)) auditEvents.length = 0;
+      [
+        [sourcePdf, 'Uploaded source PDF'],
+        [signedPdf, 'Attached signed PDF'],
+        [portalScreenshot, 'Attached portal screenshot']
+      ].forEach(([attachment, action]) => {
+        if (!attachment) return;
+        const letter = body.letters.find((item) => String(item.id) === attachment.letterId);
+        auditEvents.push({
+          action,
+          page: 'admin console',
+          targetType: 'letter',
+          targetId: attachment.letterId,
+          targetLabel: letter ? letter.refNo : attachment.letterId
+        });
+      });
       const revision = current.revision + 1;
       db.prepare('UPDATE portal_state SET settings_json = ?, letters_json = ?, initialized = 1, revision = ? WHERE id = 1')
         .run(JSON.stringify(body.settings), JSON.stringify(lettersForStorage), revision);
@@ -906,6 +1288,7 @@ async function handleApi(req, res, url) {
           .run(portalScreenshot.letterId, portalScreenshot.filename, portalScreenshot.contentType, portalScreenshot.data, new Date().toISOString());
       }
       db.exec('COMMIT');
+      auditEvents.forEach((event) => queueAuditEvent(req, event));
       return sendJson(res, 200, { ok: true, revision });
     } catch (err) {
       db.exec('ROLLBACK');
@@ -981,6 +1364,13 @@ async function handleApi(req, res, url) {
       db.prepare('UPDATE portal_state SET letters_json = ?, initialized = 1, revision = ? WHERE id = 1')
         .run(JSON.stringify(letters), revision);
       db.exec('COMMIT');
+      queueAuditEvent(req, {
+        action: 'Submitted letter',
+        page: 'section portal',
+        targetType: 'letter',
+        targetId: letter.id,
+        targetLabel: letter.refNo
+      });
       return sendJson(res, 201, { ok: true, letter, revision });
     } catch (err) {
       db.exec('ROLLBACK');
@@ -1037,6 +1427,13 @@ async function handleApi(req, res, url) {
         db.prepare('UPDATE portal_state SET letters_json = ?, revision = ? WHERE id = 1')
           .run(JSON.stringify(letters), revision);
         db.exec('COMMIT');
+        queueAuditEvent(req, {
+          action: 'Deleted letter submission',
+          page: 'section portal',
+          targetType: 'letter',
+          targetId: letter.id,
+          targetLabel: letter.refNo
+        });
         return sendJson(res, 200, { ok: true, revision });
       }
 
@@ -1067,6 +1464,13 @@ async function handleApi(req, res, url) {
       db.prepare('UPDATE portal_state SET letters_json = ?, revision = ? WHERE id = 1')
         .run(JSON.stringify(letters), revision);
       db.exec('COMMIT');
+      queueAuditEvent(req, {
+        action: 'Updated letter submission',
+        page: 'section portal',
+        targetType: 'letter',
+        targetId: letter.id,
+        targetLabel: letter.refNo
+      });
       return sendJson(res, 200, { ok: true, letter, revision });
     } catch (err) {
       db.exec('ROLLBACK');
@@ -1214,7 +1618,14 @@ async function handleApi(req, res, url) {
     if (password.length < 8) return sendJson(res, 400, { error: 'Password must be at least 8 characters.' });
     if (role === 'section_user' && !activeSection(sectionName)) return sendJson(res, 400, { error: 'Choose an active section for this user.' });
     if (accountByUsername(username)) return sendJson(res, 409, { error: 'That username is already in use.' });
-    createAccount(username, password, false, role, sectionName);
+    const accountId = createAccount(username, password, false, role, sectionName);
+    queueAuditEvent(req, {
+      action: 'Created account',
+      page: 'management',
+      targetType: 'account',
+      targetId: accountId,
+      targetLabel: role === 'section_user' ? 'Section user' : 'Administrator'
+    });
     return sendJson(res, 201, { ok: true });
   }
 
@@ -1283,6 +1694,7 @@ const server = http.createServer((req, res) => {
   let url;
   try { url = new URL(req.url || '/', 'http://localhost'); }
   catch { res.writeHead(400); return res.end('Bad request'); }
+  attachAuditTracking(req, res, url);
   if (url.pathname.startsWith('/api/')) {
     handleApi(req, res, url).catch((err) => {
       console.error(err);

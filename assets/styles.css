@@ -618,6 +618,7 @@ dialog.modal[open]{display:flex;flex-direction:column;animation:pop .16s ease-ou
 }
 .section-title{font-size:20px;font-weight:750;letter-spacing:-.01em}
 .section-sub{font-size:12.8px;color:var(--muted);margin-top:3px}
+.admin-top-actions{display:flex;gap:9px}
 .admin-register-controls{
   display:flex;align-items:center;gap:8px;max-width:100%;margin:14px 0 12px;
   overflow-x:auto;border-bottom:1px solid var(--line);
@@ -637,6 +638,10 @@ dialog.modal[open]{display:flex;flex-direction:column;animation:pop .16s ease-ou
 }
 .admin-tab:focus-visible{outline-offset:-3px}
 .admin-sort{flex:none}
+.audit-log-table-wrap{overflow-x:auto}
+.audit-log-table{min-width:680px}
+.audit-log-table td small{display:block;color:var(--muted);font-size:11px;margin-top:3px}
+.audit-log-status{font-size:12px;color:var(--muted);margin-bottom:10px}
 
 .table-panel{overflow:hidden}
 .data-table{width:100%;border-collapse:collapse;font-size:13.3px}

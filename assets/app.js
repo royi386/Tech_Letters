@@ -127,6 +127,7 @@
   var pendingPersistCount = 0;
   var legacyState = null;
   var stateRequestPending = false;
+  var activitySearchTimer = null;
   var modalEl = null;
   var modalSubmit = null;
 
@@ -286,6 +287,20 @@
         return body;
       });
     });
+  }
+
+  function recordActivity(action, metadata) {
+    var body = Object.assign({ action: action, page: page }, metadata || {});
+    return apiRequest('/api/activity', { method: 'POST', body: body }).catch(function (err) {
+      console.error('Portal activity could not be recorded.', err);
+    });
+  }
+
+  function recordSearchActivity(field) {
+    clearTimeout(activitySearchTimer);
+    activitySearchTimer = setTimeout(function () {
+      recordActivity('search', { field: field });
+    }, 600);
   }
 
   function cloneValue(value) {
@@ -531,12 +546,16 @@
     return state.letters.filter(function (l) { return l.id === id; })[0] || null;
   }
 
+  function historyActorName() {
+    return currentUser && currentUser.username ? currentUser.username : state.settings.adminName;
+  }
+
   function logEvent(letter, action, extra) {
     letter.history.push(Object.assign({
       at: nowISO(),
       action: action,
       status: letter.status,
-      by: state.settings.adminName
+      by: historyActorName()
     }, extra || {}));
   }
 
@@ -768,22 +787,33 @@
   function wireView() {
     var q = $('#f-q');
     if (!q) return;
-    q.addEventListener('input', function () { vf.q = q.value; renderBoard(); });
+    q.addEventListener('input', function () { vf.q = q.value; renderBoard(); recordSearchActivity('q'); });
     var section = $('#f-section');
-    if (section) section.addEventListener('change', function () { vf.section = section.value; renderBoard(); });
+    if (section) section.addEventListener('change', function () {
+      vf.section = section.value; renderBoard(); recordActivity('filter_changed', { field: 'section' });
+    });
     var officer = $('#f-officer');
-    if (officer) officer.addEventListener('change', function () { vf.officer = officer.value; renderBoard(); });
+    if (officer) officer.addEventListener('change', function () {
+      vf.officer = officer.value; renderBoard(); recordActivity('filter_changed', { field: 'officer' });
+    });
     var priority = $('#f-priority');
-    if (priority) priority.addEventListener('change', function () { vf.priority = priority.value; renderBoard(); });
+    if (priority) priority.addEventListener('change', function () {
+      vf.priority = priority.value; renderBoard(); recordActivity('filter_changed', { field: 'priority' });
+    });
     var delayed = $('#f-delayed');
-    if (delayed) delayed.addEventListener('change', function () { vf.delayed = delayed.checked; renderBoard(); });
+    if (delayed) delayed.addEventListener('change', function () {
+      vf.delayed = delayed.checked; renderBoard(); recordActivity('filter_changed', { field: 'delayed' });
+    });
     var archive = $('#f-archive');
-    if (archive) archive.addEventListener('change', function () { vf.archive = archive.checked; renderBoard(); });
+    if (archive) archive.addEventListener('change', function () {
+      vf.archive = archive.checked; renderBoard(); recordActivity('filter_changed', { field: 'archive' });
+    });
     var clear = $('#f-clear');
     if (clear) clear.addEventListener('click', clearViewFilters);
   }
 
   function clearViewFilters() {
+    recordActivity('filters_cleared');
     vf.q = '';
     vf.section = '';
     vf.officer = '';
@@ -1097,7 +1127,7 @@
         if (submit) submit.disabled = true;
         return apiRequest('/api/login', {
           method: 'POST',
-          body: { username: username, password: password, captcha: captcha, captchaId: captchaIdValue }
+          body: { username: username, password: password, captcha: captcha, captchaId: captchaIdValue, page: page }
         }).then(function (result) {
           if (!canDownloadSignedPdf(letter, result.user)) {
             throw new Error('Sign in with an administrator or section account to download this file.');
@@ -1107,6 +1137,7 @@
         }).then(function (session) {
           if (!session.user) throw new Error('Sign-in was not retained by the browser.');
           currentUser = session.user;
+          recordActivity('page_viewed');
           return loadServerState();
         }).then(function () {
           var currentLetter = byId(id);
@@ -1147,6 +1178,7 @@
   function openViewLetter(id) {
     var l = byId(id);
     if (!l) return;
+    recordActivity('letter_viewed', { targetId: id });
     openModal('<div class="modal-head">' +
       '<div><p class="modal-eyebrow">Letter ' + esc(l.refNo) + '</p><h2>' + esc(l.subject) + '</h2></div>' +
       '<button class="icon-btn" type="button" data-action="close-modal" aria-label="Close">' + iconClose() + '</button>' +
@@ -1167,6 +1199,7 @@
     if (!isAuthorized('admin')) return;
     var l = byId(id);
     if (!l) return;
+    recordActivity('letter_viewed', { targetId: id });
 
     var steps = [];
     if (isWarrantyLetter(l)) {
@@ -1458,7 +1491,7 @@
         at: nowISO(),
         action: 'Received from ' + fromSection,
         status: 'received',
-        by: state.settings.adminName
+        by: historyActorName()
       }]
     });
     state.letters.push(fresh);
@@ -2269,7 +2302,7 @@
       if (submit) submit.disabled = true;
       apiRequest('/api/login', {
         method: 'POST',
-        body: { username: username, password: password, captcha: captcha, captchaId: String(fd.get('captchaId') || '') }
+        body: { username: username, password: password, captcha: captcha, captchaId: String(fd.get('captchaId') || ''), page: page }
       }).then(function (result) {
         var expectedRole = page === 'section' ? 'section_user' : 'admin';
         if (result.user.role !== expectedRole) {
@@ -2286,6 +2319,7 @@
             throw new Error('The sign-in cookie was not retained. Use HTTPS, or set COOKIE_SECURE=0 only when testing over HTTP.');
           }
           currentUser = session.user;
+          recordActivity('page_viewed');
           return apiRequest('/api/state');
         }, function (err) {
           closeSessions();
@@ -2331,8 +2365,9 @@
       gate.hidden = true;
       gate.innerHTML = '';
       shell.hidden = false;
-      var settingsButton = $('[data-admin-only]');
-      if (settingsButton) settingsButton.hidden = !isAdministrator();
+      $$('[data-admin-only]').forEach(function (button) {
+        button.hidden = !isAdministrator();
+      });
       renderAdminTable();
     } else {
       shell.hidden = true;
@@ -2440,7 +2475,10 @@
 
   function wireSectionPage() {
     var search = $('#section-letter-search');
-    if (search) search.addEventListener('input', renderSectionSubmissions);
+    if (search) search.addEventListener('input', function () {
+      renderSectionSubmissions();
+      recordSearchActivity('q');
+    });
     var form = $('#section-submit-form');
     if (!form) return;
     form.addEventListener('submit', function (ev) {
@@ -2868,21 +2906,32 @@
   function wireAdminPage() {
     var q = $('#a-q');
     if (!q) return;
-    q.addEventListener('input', function () { af.q = q.value; renderAdminTable(); });
+    q.addEventListener('input', function () { af.q = q.value; renderAdminTable(); recordSearchActivity('q'); });
     var status = $('#a-status');
-    if (status) status.addEventListener('change', function () { af.status = status.value; renderAdminTable(); });
+    if (status) status.addEventListener('change', function () {
+      af.status = status.value; renderAdminTable(); recordActivity('filter_changed', { field: 'status' });
+    });
     var section = $('#a-section');
-    if (section) section.addEventListener('change', function () { af.section = section.value; renderAdminTable(); });
+    if (section) section.addEventListener('change', function () {
+      af.section = section.value; renderAdminTable(); recordActivity('filter_changed', { field: 'section' });
+    });
     var officer = $('#a-officer');
-    if (officer) officer.addEventListener('change', function () { af.officer = officer.value; renderAdminTable(); });
+    if (officer) officer.addEventListener('change', function () {
+      af.officer = officer.value; renderAdminTable(); recordActivity('filter_changed', { field: 'officer' });
+    });
     var sortButton = $('[data-admin-sort]');
     if (sortButton) sortButton.addEventListener('click', function () {
       adminSortNewest[adminTab] = !adminSortNewest[adminTab];
+      recordActivity('sort_changed', {
+        tab: adminTab,
+        order: adminSortNewest[adminTab] ? 'newest' : 'oldest'
+      });
       renderAdminTable();
     });
     $$('[data-admin-tab]').forEach(function (button) {
       button.addEventListener('click', function () {
         adminTab = button.getAttribute('data-admin-tab') === 'dispatched' ? 'dispatched' : 'open';
+        recordActivity('tab_changed', { tab: adminTab });
         renderAdminTable();
       });
     });
@@ -2992,6 +3041,84 @@
      Settings, backup and sample data
      --------------------------------------------------------- */
 
+  function auditRowHtml(event) {
+    var context = event.targetLabel ||
+      (event.targetId ? (event.targetType ? event.targetType + ' ' : '') + event.targetId : event.page);
+    if (event.details && event.details.field) context += ' · ' + event.details.field;
+    if (event.details && event.details.tab) context += ' · ' + event.details.tab;
+    if (event.details && event.details.order) context += ' · ' + event.details.order + ' first';
+    if (event.details && event.details.form) context += ' · ' + event.details.form.replace(/_/g, ' ');
+    if (event.details && event.details.fromStatus && event.details.toStatus) {
+      var fromStatus = STATUS[event.details.fromStatus] ? STATUS[event.details.fromStatus].label : event.details.fromStatus;
+      var toStatus = STATUS[event.details.toStatus] ? STATUS[event.details.toStatus].label : event.details.toStatus;
+      context += ' · ' + fromStatus + ' -> ' + toStatus;
+    }
+    if (event.details && event.details.letterChanges) context += ' · ' + event.details.letterChanges + ' letters';
+    if (event.details && event.details.sectionChanges) context += ' · ' + event.details.sectionChanges + ' sections';
+    var roles = {
+      main_admin: 'Main admin',
+      admin: 'Administrator',
+      section_user: 'Section user',
+      guest: 'Guest',
+      unverified: 'Unverified sign-in'
+    };
+    var result = Number(event.resultCode) >= 400 ? 'Failed (' + event.resultCode + ')' : 'Completed';
+    return '<tr>' +
+      '<td class="cell-recd">' + fmtDateTime(event.occurredAt) + '</td>' +
+      '<td>' + esc(event.actorUsername) + '<small>' + esc(roles[event.actorRole] || event.actorRole) + '</small></td>' +
+      '<td>' + esc(event.action) + '</td>' +
+      '<td>' + esc(context || '—') + '</td>' +
+      '<td>' + esc(result) + '</td>' +
+      '</tr>';
+  }
+
+  function loadAuditEvents(before) {
+    var rows = $('[data-region="audit-rows"]');
+    var status = $('[data-region="audit-status"]');
+    var moreButton = $('[data-action="audit-log-more"]');
+    if (!rows || !status) return Promise.resolve();
+    var append = !!before;
+    status.textContent = 'Loading activity…';
+    if (moreButton) moreButton.disabled = true;
+    var url = '/api/audit' + (before ? '?before=' + encodeURIComponent(before) : '');
+    return apiRequest(url).then(function (result) {
+      if (!append) rows.innerHTML = '';
+      rows.insertAdjacentHTML('beforeend', result.events.map(auditRowHtml).join(''));
+      status.textContent = rows.children.length
+        ? rows.children.length + ' activity events loaded'
+        : 'No activity has been recorded yet.';
+      if (moreButton) {
+        moreButton.hidden = !result.hasMore;
+        moreButton.disabled = false;
+        moreButton.setAttribute('data-id', result.nextBefore || '');
+      }
+    }).catch(function (err) {
+      status.textContent = err.message || 'The activity log could not be loaded.';
+      console.error('The admin activity log could not be loaded.', err);
+      if (moreButton) moreButton.disabled = false;
+    });
+  }
+
+  function openAuditLog() {
+    if (!isAdministrator()) return;
+    openModal('<div class="modal-head">' +
+      '<div><p class="modal-eyebrow">Portal activity</p><h2>Activity log</h2></div>' +
+      '<button class="icon-btn" type="button" data-action="close-modal" aria-label="Close">' + iconClose() + '</button>' +
+      '</div>' +
+      '<div class="modal-body">' +
+      '<p class="audit-log-status" data-region="audit-status">Loading activity…</p>' +
+      '<div class="audit-log-table-wrap"><table class="data-table audit-log-table">' +
+      '<thead><tr><th scope="col">When</th><th scope="col">User</th><th scope="col">Activity</th>' +
+      '<th scope="col">Context</th><th scope="col">Result</th></tr></thead>' +
+      '<tbody data-region="audit-rows"></tbody></table></div>' +
+      '</div>' +
+      '<div class="modal-foot">' +
+      '<button class="btn" type="button" data-action="audit-log-more" data-id="" hidden>Load older</button>' +
+      '<button class="btn btn-primary" type="button" data-action="close-modal">Close</button>' +
+      '</div>');
+    loadAuditEvents('');
+  }
+
   function openSettings() {
     if (!isAdministrator()) return;
     var s = state.settings;
@@ -3006,7 +3133,7 @@
       '<div class="form-grid">' +
       '<label class="field span-2"><span>Shed / office name</span><input name="shed" value="' + esc(s.shed) + '" required></label>' +
       '<label class="field"><span>Section name</span><input name="unit" value="' + esc(s.unit) + '" required></label>' +
-      '<label class="field"><span>Recorded by</span><input name="adminName" value="' + esc(s.adminName) + '" placeholder="Name shown in history"></label>' +
+      '<label class="field"><span>Default recorded-by name</span><input name="adminName" value="' + esc(s.adminName) + '" placeholder="Fallback history label"></label>' +
       '<label class="field"><span>Letter reference prefix</span><input name="refPrefix" value="' + esc(s.refPrefix) + '" placeholder="ELX/ED/TS"></label>' +
       '<label class="field"><span>Delayed after (days)</span><input type="number" name="slaDays" min="1" max="30" value="' + esc(String(s.slaDays)) + '"></label>' +
       '</div>' +
@@ -3019,6 +3146,7 @@
       '<input name="modes" value="' + esc(s.modes.join(', ')) + '"></label>' +
       '</div>' +
       '<p class="form-note">Sections are added and removed on the <a class="linkish" href="management.html">Management page</a>.</p>' +
+      '<p class="form-note">New movement history uses the signed-in username; this name is a fallback. Existing history is unchanged.</p>' +
       '<p class="form-error" data-form-error hidden></p>' +
       '<hr class="form-sep">' +
       '<h3 class="form-subhead">Backup and data</h3>' +
@@ -3113,6 +3241,7 @@
   }
 
   function exportCsv() {
+    recordActivity('csv_exported');
     var head = ['Reference', 'Subject', 'From section', 'Their reference', 'Received on', 'Stage', 'Current position',
       'Officer', 'Priority', 'Signed on', 'Dispatched on', 'Route', 'Dispatch reference', 'Remarks'];
     var rows = state.letters.slice().sort(adminSort).map(function (l) {
@@ -3322,9 +3451,28 @@
      --------------------------------------------------------- */
 
   function handleAction(action, id) {
+    var formActivities = {
+      'new-letter': 'new_letter',
+      'edit-letter': 'edit_letter',
+      'edit-submission': 'edit_submission',
+      settings: 'settings',
+      'new-account': 'account',
+      'new-admin-account': 'account',
+      'new-section-account': 'account',
+      'edit-account': 'account',
+      'edit-main-admin': 'account',
+      'change-password': 'password'
+    };
+    if (formActivities[action]) recordActivity('form_opened', { form: formActivities[action] });
     switch (action) {
       case 'close-modal':
         closeModal();
+        break;
+      case 'audit-log':
+        openAuditLog();
+        break;
+      case 'audit-log-more':
+        loadAuditEvents(id);
         break;
       case 'clear-view-filters':
         clearViewFilters();
@@ -3479,7 +3627,10 @@
     initializeTheme();
     modalEl = $('#modal');
     var themeButton = $('[data-theme-toggle]');
-    if (themeButton) themeButton.addEventListener('click', toggleTheme);
+    if (themeButton) themeButton.addEventListener('click', function () {
+      toggleTheme();
+      recordActivity('theme_changed', { theme: document.documentElement.getAttribute('data-theme') });
+    });
 
     if (modalEl) {
       modalEl.addEventListener('submit', function (ev) {

@@ -42,6 +42,11 @@ Administrators can upload or replace a source PDF (up to 8 MB) when creating a l
 Administrators and section users can change their own passwords after signing in. The Main admin can
 also continue managing account credentials from Management.
 
+The Admin console's **Activity log** records page views, searches and filter changes, letter views,
+downloads, sign-ins, and portal changes with the acting account and timestamp. Search text and
+passwords are not recorded. Events are stored in SQLite and are visible to administrators; they are
+not included in the letter-register ZIP backup.
+
 For other computers, set `HOST=0.0.0.0` and `COOKIE_SECURE=1`, then place the server behind a
 trusted HTTPS reverse proxy. Do not send passwords over plain HTTP on a shared network.
 
@@ -117,8 +122,10 @@ The standard workflow below applies to all sections except **Tech 8 - Warranty**
   **Show archive (over 48 hrs)** shows it there. Searching the board also includes archived
   dispatches. **Reopen (undo dispatch)** corrects a mistake.
 
-Workflow actions are appended to the letter's movement history with the date, time and the
-"Recorded by" name from Settings. Editing letter details does not add a movement-history event.
+Workflow actions are appended to the letter's movement history with the date, time, and the
+signed-in user's username. The default recorded-by name in Settings is only a fallback. Existing
+movement history retains the name originally recorded. Editing letter details does not add a
+movement-history event.
 Administrators can use **Edit details** to adjust the received date and time, current-stage
 timer, and individual movement timestamps. Signature and dispatch event edits also update
 their corresponding register dates.
@@ -134,7 +141,7 @@ their corresponding register dates.
 
 ## Settings and backup
 
-Settings covers the shed and section names, the "Recorded by" name, the letter reference prefix,
+Settings covers the shed and section names, the default recorded-by name, the letter reference prefix,
 the officers, the dispatch routes (including **Handed Over**), the number of days after which a
 pending letter is marked delayed, and a backup panel.
 
