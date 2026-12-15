@@ -39,6 +39,7 @@ limited to the assigned section. A section user can submit,
 edit, or delete only their own letters for their assigned section. Each submission can optionally
 include a signed letter (PDF, JPG, or PNG) and a Word document (DOCX), up to 8 MB per file.
 Administrators can upload or replace a source PDF (up to 8 MB) when creating a letter or editing its details.
+They can also upload or replace an additional Word, Excel, or PowerPoint document (DOC/DOCX, XLS/XLSX, or PPT/PPTX, up to 8 MB) alongside the source PDF.
 Administrators and section users can change their own passwords after signing in. The Main admin can
 also continue managing account credentials from Management.
 
@@ -153,7 +154,7 @@ with the database. If the key is lost, encrypted usernames cannot be recovered. 
 running for sign-in and database-backed changes.
 
 Use **Settings → Download backup** regularly. It downloads a ZIP containing all letter records,
-settings, source documents, Word documents, signed PDFs, and Tech 8 portal screenshots.
+settings, source documents, additional Word/Excel/PowerPoint documents, signed PDFs, and Tech 8 portal screenshots.
 **Restore backup** accepts that ZIP and replaces the current letters and settings, including their
 attachments; sign-in credentials are not included. Older JSON backups can restore records only and
 do not include attachment files. The register can also be exported as CSV.

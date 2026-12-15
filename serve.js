@@ -679,15 +679,23 @@ const ALLOWED_ATTACHMENT_TYPES = new Set([
   'image/png',
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
 ]);
+const OFFICE_DOCUMENT_TYPES = new Set([
+  'application/msword',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/vnd.ms-excel',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'application/vnd.ms-powerpoint',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation'
+]);
 
-function parseAttachment(value) {
+function parseAttachment(value, allowedTypes, typeError) {
   if (!value || typeof value !== 'object') throw Object.assign(new Error('Upload the source letter.'), { status: 400 });
   const filename = path.basename(String(value.name || '').replace(/\\/g, '/')).replace(/[\u0000-\u001f\u007f"]/g, '').trim();
   const contentType = String(value.type || '').toLowerCase();
   const encoded = String(value.data || '').replace(/^data:[^,]*;base64,/, '');
   if (!filename || filename.length > 180) throw Object.assign(new Error('Use a filename under 180 characters.'), { status: 400 });
-  if (!ALLOWED_ATTACHMENT_TYPES.has(contentType)) {
-    throw Object.assign(new Error('Upload a PDF, JPG, PNG, or DOCX file.'), { status: 400 });
+  if (!(allowedTypes || ALLOWED_ATTACHMENT_TYPES).has(contentType)) {
+    throw Object.assign(new Error(typeError || 'Upload a PDF, JPG, PNG, or DOCX file.'), { status: 400 });
   }
   if (!/^[A-Za-z0-9+/]*={0,2}$/.test(encoded)) throw Object.assign(new Error('The uploaded file is invalid.'), { status: 400 });
   const data = Buffer.from(encoded, 'base64');
@@ -718,6 +726,22 @@ function parseWordDocument(value) {
   return file;
 }
 
+function parseOfficeDocument(value) {
+  const file = parseAttachment(value, OFFICE_DOCUMENT_TYPES, 'Upload a Word, Excel, or PowerPoint file.');
+  const expectedTypes = {
+    '.doc': 'application/msword',
+    '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    '.xls': 'application/vnd.ms-excel',
+    '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    '.ppt': 'application/vnd.ms-powerpoint',
+    '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation'
+  };
+  if (expectedTypes[path.extname(file.filename).toLowerCase()] !== file.contentType) {
+    throw Object.assign(new Error('Upload a Word, Excel, or PowerPoint file.'), { status: 400 });
+  }
+  return file;
+}
+
 function parseSignedPdf(value) {
   const attachment = parseAttachment(Object.assign({}, value, { type: 'application/pdf' }));
   if (!/\.pdf$/i.test(attachment.filename) || attachment.data.subarray(0, 5).toString('ascii') !== '%PDF-') {
@@ -737,7 +761,7 @@ function parseSourcePdf(value) {
 function parseBackupSourceAttachment(value) {
   const extension = path.extname(String(value && value.name || '')).toLowerCase();
   if (extension === '.pdf') return parseSourcePdf(value);
-  if (extension === '.docx') return parseWordDocument(value);
+  if (['.doc', '.docx', '.xls', '.xlsx', '.ppt', '.pptx'].includes(extension)) return parseOfficeDocument(value);
   return parseSignedLetter(value);
 }
 
@@ -849,7 +873,7 @@ function restoreBackup(archive) {
     if (!data) throw Object.assign(new Error('A file referenced by the backup is missing.'), { status: 400 });
     const value = { name: item.name, type: item.type, data: data.toString('base64') };
     const attachment = item.kind === 'source' ? parseBackupSourceAttachment(value)
-      : item.kind === 'word' ? parseWordDocument(value)
+      : item.kind === 'word' ? parseOfficeDocument(value)
         : item.kind === 'signed' ? parseSignedPdf(value) : parsePortalScreenshot(value);
     const letter = letters[index];
     if (item.kind === 'source') letter.attachment = { name: attachment.filename, type: attachment.contentType };
@@ -1178,6 +1202,13 @@ async function handleApi(req, res, url) {
       if (!sourceLetter) return sendJson(res, 400, { error: 'The source PDF must belong to a letter in the register.' });
       sourcePdf = Object.assign(parseSourcePdf(body.sourcePdf), { letterId: sourceLetterId });
     }
+    let wordDocument = null;
+    if (body.wordDocument) {
+      const documentLetterId = String(body.wordDocument.letterId || '');
+      const documentLetter = body.letters.find((letter) => String(letter.id) === documentLetterId);
+      if (!documentLetter) return sendJson(res, 400, { error: 'The additional document must belong to a letter in the register.' });
+      wordDocument = Object.assign(parseOfficeDocument(body.wordDocument), { letterId: documentLetterId });
+    }
     let portalScreenshot = null;
     if (body.portalScreenshot) {
       const screenshotLetterId = String(body.portalScreenshot.letterId || '');
@@ -1226,9 +1257,10 @@ async function handleApi(req, res, url) {
       }
       const auditEvents = portalChangeAuditEvents(currentSettings, currentLetters, body.settings, body.letters);
       if (auditEvents.length === 1 && auditEvents[0].action === 'Saved portal changes' &&
-          (sourcePdf || signedPdf || portalScreenshot)) auditEvents.length = 0;
+          (sourcePdf || wordDocument || signedPdf || portalScreenshot)) auditEvents.length = 0;
       [
         [sourcePdf, 'Uploaded source PDF'],
+        [wordDocument, 'Uploaded additional document'],
         [signedPdf, 'Attached signed PDF'],
         [portalScreenshot, 'Attached portal screenshot']
       ].forEach(([attachment, action]) => {
@@ -1279,6 +1311,13 @@ async function handleApi(req, res, url) {
           ON CONFLICT(letter_id) DO UPDATE SET filename = excluded.filename, content_type = excluded.content_type,
             data = excluded.data, created_at = excluded.created_at`)
           .run(sourcePdf.letterId, sourcePdf.filename, sourcePdf.contentType, sourcePdf.data, new Date().toISOString());
+      }
+      if (wordDocument) {
+        db.prepare(`INSERT INTO word_document_attachments (letter_id, filename, content_type, data, created_at)
+          VALUES (?, ?, ?, ?, ?)
+          ON CONFLICT(letter_id) DO UPDATE SET filename = excluded.filename, content_type = excluded.content_type,
+            data = excluded.data, created_at = excluded.created_at`)
+          .run(wordDocument.letterId, wordDocument.filename, wordDocument.contentType, wordDocument.data, new Date().toISOString());
       }
       if (portalScreenshot) {
         db.prepare(`INSERT INTO portal_screenshot_attachments (letter_id, filename, content_type, data, created_at)

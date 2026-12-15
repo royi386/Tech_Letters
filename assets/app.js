@@ -1063,7 +1063,7 @@
     if (!letter.wordDocument || !letter.wordDocument.name) return '';
     if (!canDownloadLetterFiles()) return '';
     if (currentUser && currentUser.role === 'section_user' && letter.fromSection !== currentUser.sectionName) return '';
-    return '<section class="topic"><h3>Word document</h3><a class="linkish" href="/api/letters/' +
+    return '<section class="topic"><h3>Additional document</h3><a class="linkish" href="/api/letters/' +
       encodeURIComponent(letter.id) + '/word-document">Download ' + esc(letter.wordDocument.name) + '</a></section>';
   }
 
@@ -1338,8 +1338,12 @@
       '</select></label>' +
       '<label class="field span-2"><span>Source PDF from section (optional; up to 8 MB)</span>' +
       '<input type="file" name="sourcePdf" accept=".pdf,application/pdf"></label>' +
+      '<label class="field span-2"><span>Additional Office document (optional; Word, Excel, or PowerPoint, up to 8 MB)</span>' +
+      '<input type="file" name="officeDocument" accept=".doc,.docx,.xls,.xlsx,.ppt,.pptx,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-powerpoint,application/vnd.openxmlformats-officedocument.presentationml.presentation"></label>' +
       (editing && editing.attachment ? '<p class="form-note span-2">Current source file: <a class="linkish" href="/api/letters/' +
         encodeURIComponent(editing.id) + '/attachment">' + esc(editing.attachment.name) + '</a></p>' : '') +
+      (editing && editing.wordDocument ? '<p class="form-note span-2">Current additional document: <a class="linkish" href="/api/letters/' +
+        encodeURIComponent(editing.id) + '/word-document">' + esc(editing.wordDocument.name) + '</a></p>' : '') +
       '<label class="field span-2"><span>Remarks (optional)</span>' +
       '<textarea name="remarks" rows="2" placeholder="Anything the section should note">' + esc(editing ? editing.remarks : '') + '</textarea></label>' +
       '</div>' +
@@ -1370,6 +1374,7 @@
     var subject = String(fd.get('subject') || '').trim();
     var fromSection = String(fd.get('fromSection') || '').trim();
     var sourcePdfFile = fd.get('sourcePdf');
+    var officeDocumentFile = fd.get('officeDocument');
     var receivedMs = editingId
       ? fromDateTimeInput(String(fd.get('receivedOn') || ''))
       : fromDateInput(String(fd.get('receivedOn') || ''));
@@ -1397,6 +1402,14 @@
       formError(form, sourcePdfFile.size > 8 * 1024 * 1024
         ? 'The source PDF must be no larger than 8 MB.'
         : 'Choose a PDF file for the source letter.');
+      return;
+    }
+
+    if (officeDocumentFile && officeDocumentFile.name &&
+        (!/\.(docx?|xlsx?|pptx?)$/i.test(officeDocumentFile.name) || officeDocumentFile.size > 8 * 1024 * 1024)) {
+      formError(form, officeDocumentFile.size > 8 * 1024 * 1024
+        ? 'The additional document must be no larger than 8 MB.'
+        : 'Choose a Word, Excel, or PowerPoint file.');
       return;
     }
 
@@ -1470,7 +1483,7 @@
         letter.dispatchedAt = dispatchedFallbackMs == null ? null : new Date(dispatchedFallbackMs).toISOString();
       }
       letter.updatedAt = nowISO();
-      return finishLetterSave(form, letter, sourcePdfFile, 'Letter details updated');
+      return finishLetterSave(form, letter, sourcePdfFile, officeDocumentFile, 'Letter details updated');
     }
 
     var created = new Date(receivedMs).toISOString();
@@ -1495,7 +1508,7 @@
       }]
     });
     state.letters.push(fresh);
-    return finishLetterSave(form, fresh, sourcePdfFile, 'Letter ' + fresh.refNo + ' added to the board').then(function (saved) {
+    return finishLetterSave(form, fresh, sourcePdfFile, officeDocumentFile, 'Letter ' + fresh.refNo + ' added to the board').then(function (saved) {
       if (!saved) {
         state.letters.pop();
         formError(form, 'The database could not save this change.');
@@ -1503,37 +1516,62 @@
     });
   }
 
-  function finishLetterSave(form, letter, file, message) {
-    if (!file || !file.name) return finish(message);
+  function finishLetterSave(form, letter, sourcePdfFile, officeDocumentFile, message) {
+    if ((!sourcePdfFile || !sourcePdfFile.name) && (!officeDocumentFile || !officeDocumentFile.name)) return finish(message);
     var submit = form.querySelector('button[type="submit"]');
     if (submit) submit.disabled = true;
     var previousAttachment = letter.attachment;
-    return new Promise(function (resolve, reject) {
-      var reader = new FileReader();
-      reader.onload = function () {
-        if (typeof reader.result !== 'string') {
-          reject(new Error('The source PDF could not be read.'));
-          return;
-        }
-        resolve({
-          name: file.name,
-          type: 'application/pdf',
-          data: reader.result
-        });
-      };
-      reader.onerror = function () { reject(new Error('The source PDF could not be read.')); };
-      reader.readAsDataURL(file);
-    }).then(function (sourcePdf) {
-      letter.attachment = { name: sourcePdf.name, type: sourcePdf.type };
-      return finish(message, { sourcePdf: Object.assign({ letterId: letter.id }, sourcePdf) }).then(function (saved) {
+    var previousWordDocument = letter.wordDocument;
+    function readFile(file, contentType, label) {
+      if (!file || !file.name) return Promise.resolve(null);
+      return new Promise(function (resolve, reject) {
+        var reader = new FileReader();
+        reader.onload = function () {
+          if (typeof reader.result !== 'string') {
+            reject(new Error(label + ' could not be read.'));
+            return;
+          }
+          resolve({ name: file.name, type: contentType, data: reader.result });
+        };
+        reader.onerror = function () { reject(new Error(label + ' could not be read.')); };
+        reader.readAsDataURL(file);
+      });
+    }
+    var officeTypes = {
+      doc: 'application/msword',
+      docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      xls: 'application/vnd.ms-excel',
+      xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      ppt: 'application/vnd.ms-powerpoint',
+      pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation'
+    };
+    var officeExtension = officeDocumentFile && officeDocumentFile.name
+      ? officeDocumentFile.name.toLowerCase().split('.').pop() : '';
+    return Promise.all([
+      readFile(sourcePdfFile, 'application/pdf', 'The source PDF'),
+      readFile(officeDocumentFile, officeTypes[officeExtension], 'The additional document')
+    ]).then(function (files) {
+      var sourcePdf = files[0];
+      var officeDocument = files[1];
+      var extra = {};
+      if (sourcePdf) {
+        letter.attachment = { name: sourcePdf.name, type: sourcePdf.type };
+        extra.sourcePdf = Object.assign({ letterId: letter.id }, sourcePdf);
+      }
+      if (officeDocument) {
+        letter.wordDocument = { name: officeDocument.name, type: officeDocument.type };
+        extra.wordDocument = Object.assign({ letterId: letter.id }, officeDocument);
+      }
+      return finish(message, extra).then(function (saved) {
         if (!saved) {
           letter.attachment = previousAttachment;
+          letter.wordDocument = previousWordDocument;
           if (submit) submit.disabled = false;
         }
         return saved;
       });
     }).catch(function (err) {
-      formError(form, err.message || 'The source PDF could not be read.');
+      formError(form, err.message || 'The selected files could not be read.');
       if (submit) submit.disabled = false;
       return false;
     });
