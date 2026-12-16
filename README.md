@@ -8,7 +8,7 @@ and signature, portal upload, then portal acceptance or rejection. Rejection ret
 portal upload for resubmission. Acceptance moves the letter directly to dispatched without requiring
 a portal screenshot or signed-letter PDF.
 
-- **`index.html` — status board.** Read-only view of where every letter is right now.
+- **`index.html` — status board.** Shows letter counts by current stage; select a stage to see its letters.
 - **`admin.html` — admin console.** The register: enter letters, move them, dispatch them.
 - **`management.html` — Management.** Maintains the list of sections and administrator-managed user accounts.
 - **`section.html` — Section portal.** Section users submit letters and view/download only letters for their assigned section.

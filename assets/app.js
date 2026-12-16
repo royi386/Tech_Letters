@@ -787,6 +787,7 @@
      --------------------------------------------------------- */
 
   var vf = { q: '', section: '', officer: '', priority: '', delayed: false, archive: false };
+  var boardSelection = null;
 
   function wireView() {
     var q = $('#f-q');
@@ -830,6 +831,7 @@
     if ($('#f-priority')) $('#f-priority').value = '';
     if ($('#f-delayed')) $('#f-delayed').checked = false;
     if ($('#f-archive')) $('#f-archive').checked = false;
+    boardSelection = null;
     renderBoard();
   }
 
@@ -872,7 +874,7 @@
     }).join('');
   }
 
-  function renderMeta(shown, totalVisible) {
+  function renderMeta(shown, totalVisible, stageTitle) {
     var el = $('[data-region="board-meta"]');
     if (!el) return;
     var hidden = state.letters.filter(isArchived).length;
@@ -881,8 +883,11 @@
       return !isArchived(l) && l.status !== 'dispatched' && stageDays(l) >= sla;
     }).length;
 
+    var summary = stageTitle
+      ? 'Showing <strong>' + shown + '</strong> of <strong>' + totalVisible + '</strong> matching letters in <strong>' + esc(stageTitle) + '</strong>'
+      : 'Stage counts for <strong>' + totalVisible + '</strong> letters · <strong>' + shown + '</strong> match the current filters';
     var parts = [
-      '<span>Showing <strong>' + shown + '</strong> of <strong>' + totalVisible + '</strong> letters on the board</span>',
+      '<span>' + summary + '</span>',
       '<span class="legend"><i style="background:var(--amber-bright)"></i>Delayed beyond ' + sla + ' days: <strong>' + delayed + '</strong></span>'
     ];
     if (hidden) {
@@ -972,39 +977,63 @@
       region.innerHTML = '<div class="empty-state">' +
         '<h2>No letters match these filters</h2>' +
         '<p>Clear the filters to see all ' + visible.length + ' letters currently on the board.</p>' +
+        (boardSelection ? '<button class="btn" type="button" data-action="board-show-stages">Show all stages</button>' : '') +
         '<button class="btn" type="button" data-action="clear-view-filters">Clear filters</button>' +
         '</div>';
       return;
     }
 
-    function boardHtml(columns, letters) {
+    function boardHtml(columns, letters, group) {
       var groups = {};
       columns.forEach(function (column) { groups[column.key] = []; });
       letters.forEach(function (letter) {
         (groups[letter.status] || groups.received).push(letter);
       });
       columns.forEach(function (column) { groups[column.key].sort(cardSort); });
+      if (boardSelection) {
+        if (boardSelection.group !== group) return '';
+        var selectedColumn = columns.filter(function (column) { return column.key === boardSelection.status; })[0];
+        if (!selectedColumn) return '';
+        var selectedLetters = groups[selectedColumn.key];
+        return '<section class="stage-list-view" aria-label="' + esc(selectedColumn.title) + ' letters">' +
+          '<div class="stage-list-head">' +
+          '<div><span class="stage-count">' + selectedLetters.length + '</span>' +
+          '<h2>' + esc(selectedColumn.title) + '</h2><p>' + esc(selectedColumn.hint) + '</p></div>' +
+          '<button class="btn" type="button" data-action="board-show-stages">All stages</button>' +
+          '</div>' +
+          '<div class="cards">' +
+          (selectedLetters.length ? selectedLetters.map(cardHtml).join('') : '<p class="none">No letters in this stage match the current filters.</p>') +
+          '</div></section>';
+      }
+
       return '<div class="board">' + columns.map(function (col) {
         var cards = groups[col.key];
-        return '<section class="col" data-col="' + col.key + '">' +
-          '<header class="col-head">' +
-          '<span class="dot ' + col.key + '" aria-hidden="true"></span>' +
-          '<h2>' + esc(col.title) + '</h2>' +
-          '<span class="count">' + cards.length + '</span>' +
-          '</header>' +
-          '<p class="col-hint">' + esc(col.hint) + '</p>' +
-          '<div class="cards">' +
-          (cards.length ? cards.map(cardHtml).join('') : '<p class="none">No letters</p>') +
-          '</div>' +
-          '</section>';
+        return '<button class="stage-tile" type="button" data-action="board-select-stage" data-id="' +
+          esc(group + '|' + col.key) + '" aria-label="' + esc(cards.length + (cards.length === 1 ? ' letter, ' : ' letters, ') + col.title + '. Show list') + '">' +
+          '<span class="stage-count">' + cards.length + '</span>' +
+          '<span class="stage-title"><span class="dot ' + col.key + '" aria-hidden="true"></span>' + esc(col.title) + '</span>' +
+          '<span class="stage-hint">' + esc(col.hint) + '</span>' +
+          '</button>';
       }).join('') + '</div>';
     }
 
     var standardLetters = filtered.filter(function (letter) { return !isWarrantyLetter(letter); });
     var warrantyLetters = filtered.filter(isWarrantyLetter);
-    region.innerHTML = (standardLetters.length || !warrantyLetters.length ? boardHtml(BOARD, standardLetters) : '') +
+    if (boardSelection) {
+      var selectedLetters = boardSelection.group === 'warranty' ? warrantyLetters : standardLetters;
+      var selectedBoard = boardSelection.group === 'warranty' ? WARRANTY_BOARD : BOARD;
+      var selectedColumn = selectedBoard.filter(function (column) { return column.key === boardSelection.status; })[0];
+      var selectedCount = selectedLetters.filter(function (letter) { return letter.status === boardSelection.status; }).length;
+      renderMeta(selectedCount, filtered.length, selectedColumn && selectedColumn.title);
+      region.innerHTML = (boardSelection.group === 'warranty' ? '<h2 class="workflow-heading">Tech 8 - Warranty workflow</h2>' : '') +
+        boardHtml(selectedBoard, selectedLetters, boardSelection.group);
+      return;
+    }
+
+    region.innerHTML = (standardLetters.length || !warrantyLetters.length
+      ? '<h2 class="workflow-heading">Current status stages</h2>' + boardHtml(BOARD, standardLetters, 'standard') : '') +
       (warrantyLetters.length ? '<h2 class="workflow-heading">Tech 8 - Warranty workflow</h2>' +
-        boardHtml(WARRANTY_BOARD, warrantyLetters) : '');
+        boardHtml(WARRANTY_BOARD, warrantyLetters, 'warranty') : '');
   }
 
   function refreshView() {
@@ -3509,6 +3538,18 @@
         break;
       case 'clear-view-filters':
         clearViewFilters();
+        break;
+      case 'board-select-stage': {
+        var boardParts = id.split('|');
+        if (boardParts.length === 2) {
+          boardSelection = { group: boardParts[0], status: boardParts[1] };
+          refreshView();
+        }
+        break;
+      }
+      case 'board-show-stages':
+        boardSelection = null;
+        refreshView();
         break;
       case 'open-letter':
         openViewLetter(id);
