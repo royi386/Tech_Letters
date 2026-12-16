@@ -95,10 +95,12 @@
   ];
   var WARRANTY_BOARD = [
     { key: 'received', title: 'Received from section', hint: 'Awaiting draft preparation' },
-    { key: 'drafting', title: 'Prepare draft', hint: 'Drafting or revision after portal rejection' },
+    { key: 'drafting', title: 'Prepare draft', hint: 'With the Technical Section' },
+    { key: 'with_officer', title: 'With officer', hint: 'Awaiting officer signature' },
+    { key: 'draft_eoffice', title: 'Draft sent in e-office', hint: 'Awaiting officer signature' },
+    { key: 'signed', title: 'Signed — ready for portal', hint: 'Awaiting portal upload' },
     { key: 'portal_submitted', title: 'Uploaded to portal', hint: 'Awaiting the portal decision' },
-    { key: 'portal_accepted', title: 'Portal accepted', hint: 'Awaiting dispatch' },
-    { key: 'dispatched', title: 'Dispatched · last 48 hrs', hint: 'Portal screenshot retained with the letter' }
+    { key: 'dispatched', title: 'Dispatched · last 48 hrs', hint: 'Accepted letter recorded as dispatched' }
   ];
 
   var PRIORITIES = ['Routine', 'Urgent', 'Immediate'];
@@ -1204,12 +1206,21 @@
     var steps = [];
     if (isWarrantyLetter(l)) {
       if (l.status === 'received') steps.push(btnAction('start-draft', id, 'Prepare draft', 'btn-primary'));
-      if (l.status === 'drafting') steps.push(btnAction('upload-warranty-portal', id, 'Upload to portal', 'btn-primary'));
-      if (l.status === 'portal_submitted') {
-        steps.push(btnAction('reject-warranty-portal', id, 'Mark rejected by portal', ''));
-        steps.push(btnAction('accept-warranty-portal', id, 'Mark portal accepted', 'btn-primary'));
+      if (l.status === 'drafting') steps.push(btnAction('submit-officer', id, 'Submit to officer', 'btn-primary'));
+      if (l.status === 'with_officer') {
+        steps.push(btnAction('send-draft-eoffice', id, 'Send draft via e-office', ''));
+        steps.push(btnAction('mark-signed', id, 'Record signature', 'btn-primary'));
       }
-      if (l.status === 'portal_accepted') steps.push(btnAction('dispatch-warranty-portal', id, 'Dispatch with portal screenshot', 'btn-primary'));
+      if (l.status === 'draft_eoffice') steps.push(btnAction('mark-signed', id, 'Record signature', 'btn-primary'));
+      if (l.status === 'signed') steps.push(btnAction('upload-warranty-portal', id, 'Upload to portal', 'btn-primary'));
+      if (l.status === 'portal_submitted') {
+        if (l.portalDecision === 'rejected') {
+          steps.push(btnAction('upload-warranty-portal', id, 'Upload again', 'btn-primary'));
+        } else {
+          steps.push(btnAction('reject-warranty-portal', id, 'Rejected', ''));
+          steps.push(btnAction('accept-warranty-portal', id, 'Accepted', 'btn-primary'));
+        }
+      }
       if (l.status === 'dispatched') steps.push(btnAction('reopen-letter', id, 'Reopen (undo dispatch)', ''));
     } else {
       if (l.status === 'received') steps.push(btnAction('start-draft', id, 'Start draft preparation', 'btn-primary'));
@@ -1879,25 +1890,26 @@
   function openWarrantyPortalUpload(id) {
     if (!isAuthorized('admin')) return;
     var letter = byId(id);
-    if (!isWarrantyLetter(letter) || letter.status !== 'drafting') {
-      toast('This Tech 8 - Warranty letter is not ready to upload.');
+    if (!isWarrantyLetter(letter) || (letter.status !== 'signed' && letter.status !== 'portal_submitted')) {
+      toast('This Tech 8 - Warranty letter must be signed before portal upload.');
       return;
     }
     openModal('<form class="modal-form">' +
       '<div class="modal-head"><div><p class="modal-eyebrow">' + esc(letter.refNo) + '</p><h2>Upload the draft to the portal</h2></div>' +
       '<button class="icon-btn" type="button" data-action="close-modal" aria-label="Close">' + iconClose() + '</button></div>' +
       '<div class="modal-body"><label class="field"><span>Portal reference or note (optional)</span><textarea name="note" rows="2"></textarea></label>' +
-      '<p class="form-note">After recording the upload, mark the portal decision as accepted or rejected.</p>' +
+      '<p class="form-note">After recording this upload, mark the portal decision as accepted or rejected.</p>' +
       '<p class="form-error" data-form-error hidden></p></div>' +
       '<div class="modal-foot"><button class="btn" type="button" data-action="close-modal">Cancel</button>' +
       '<button class="btn btn-primary" type="submit">Record portal upload</button></div></form>', function (fd, form) {
         var current = byId(id);
-        if (!isWarrantyLetter(current) || current.status !== 'drafting') {
+        if (!isWarrantyLetter(current) || (current.status !== 'signed' && current.status !== 'portal_submitted')) {
           formError(form, 'This letter changed while the form was open. Reopen it and try again.');
           return;
         }
         var previous = cloneValue(current);
         current.status = 'portal_submitted';
+        current.portalDecision = '';
         current.stageSince = nowISO();
         current.updatedAt = nowISO();
         logEvent(current, 'Uploaded to portal', { note: String(fd.get('note') || '').trim() });
@@ -1915,6 +1927,10 @@
       toast('This Tech 8 - Warranty letter is not awaiting a portal decision.');
       return;
     }
+    if (accepted) {
+      openWarrantyPortalDispatch(id);
+      return;
+    }
     var label = accepted ? 'Mark portal accepted' : 'Mark rejected by portal';
     openModal('<form class="modal-form">' +
       '<div class="modal-head"><div><p class="modal-eyebrow">' + esc(letter.refNo) + '</p><h2>' + label + '</h2></div>' +
@@ -1930,11 +1946,12 @@
         }
         var previous = cloneValue(current);
         var note = String(fd.get('note') || '').trim();
-        current.status = accepted ? 'portal_accepted' : 'drafting';
+        current.status = 'portal_submitted';
+        current.portalDecision = 'rejected';
         current.stageSince = nowISO();
         current.updatedAt = nowISO();
-        logEvent(current, accepted ? 'Portal accepted' : 'Rejected by portal — returned to draft preparation', { note: note });
-        return finish(accepted ? 'Portal acceptance recorded' : 'Portal rejection recorded — returned to draft preparation').then(function (saved) {
+        logEvent(current, 'Rejected by portal — ready for another upload', { note: note });
+        return finish('Portal rejection recorded — ready for another upload').then(function (saved) {
           if (!saved) Object.assign(current, previous);
           return saved;
         });
@@ -1944,81 +1961,41 @@
   function openWarrantyPortalDispatch(id) {
     if (!isAuthorized('admin')) return;
     var letter = byId(id);
-    if (!isWarrantyLetter(letter) || letter.status !== 'portal_accepted') {
-      toast('The Tech 8 - Warranty letter must be accepted by the portal before dispatch.');
+    if (!isWarrantyLetter(letter) || letter.status !== 'portal_submitted') {
+      toast('The Tech 8 - Warranty letter must be awaiting a portal decision before dispatch.');
       return;
     }
     openModal('<form class="modal-form">' +
-      '<div class="modal-head"><div><p class="modal-eyebrow">' + esc(letter.refNo) + '</p><h2>Dispatch the portal-accepted letter</h2></div>' +
+      '<div class="modal-head"><div><p class="modal-eyebrow">' + esc(letter.refNo) + '</p><h2>Accept and dispatch the letter</h2></div>' +
       '<button class="icon-btn" type="button" data-action="close-modal" aria-label="Close">' + iconClose() + '</button></div>' +
       '<div class="modal-body"><div class="form-grid">' +
       '<label class="field"><span>Dispatched on</span><input type="datetime-local" name="dispatchedAt" value="' + esc(localDateTimeValue(Date.now())) + '" required></label>' +
       '<label class="field"><span>Dispatch reference (optional)</span><input name="dispatchRef"></label>' +
-      '<label class="field span-2"><span>Portal page screenshot (PNG or JPG, up to 8 MB)</span>' +
-      '<input type="file" name="portalScreenshot" accept=".png,.jpg,.jpeg,image/png,image/jpeg" required></label>' +
-      '<label class="field span-2"><span>Signed letter PDF (required, up to 8 MB)</span>' +
-      '<input type="file" name="signedPdf" accept=".pdf,application/pdf" required></label>' +
       '<label class="field span-2"><span>Note (optional)</span><textarea name="note" rows="2"></textarea></label>' +
-      '</div><p class="form-note">Both the portal screenshot and signed letter PDF are required and will be retained with the letter and its backup.</p>' +
+      '</div><p class="form-note">No document upload is required. Acceptance moves the letter directly to Dispatched.</p>' +
       '<p class="form-error" data-form-error hidden></p></div>' +
       '<div class="modal-foot"><button class="btn" type="button" data-action="close-modal">Cancel</button>' +
       '<button class="btn btn-primary" type="submit">Record dispatch</button></div></form>', function (fd, form) {
         var current = byId(id);
         var dispatchedMs = fromDateTimeInput(String(fd.get('dispatchedAt') || ''));
-        var fileInput = form.querySelector('input[name="portalScreenshot"]');
-        var file = fileInput && fileInput.files && fileInput.files[0];
-        var signedPdfInput = form.querySelector('input[name="signedPdf"]');
-        var signedPdfFile = signedPdfInput && signedPdfInput.files && signedPdfInput.files[0];
-        if (!current || !isWarrantyLetter(current) || current.status !== 'portal_accepted') {
+        if (!current || !isWarrantyLetter(current) || current.status !== 'portal_submitted') {
           formError(form, 'This letter changed while the dispatch form was open. Reopen it and try again.');
           return;
         }
         if (dispatchedMs == null) { formError(form, 'Enter the date and time of dispatch.'); return; }
-        if (!file) { formError(form, 'Choose the portal page screenshot before dispatching.'); return; }
-        if (!signedPdfFile) { formError(form, 'Choose the signed letter PDF before dispatching.'); return; }
-        if (!/\.(png|jpe?g)$/i.test(file.name) || (file.type !== 'image/png' && file.type !== 'image/jpeg')) {
-          formError(form, 'Choose a PNG or JPG screenshot.');
-          return;
-        }
-        if (file.size > 8 * 1024 * 1024) { formError(form, 'The screenshot must be no larger than 8 MB.'); return; }
-        if (!/\.pdf$/i.test(signedPdfFile.name)) { formError(form, 'Choose a PDF file for the signed letter.'); return; }
-        if (signedPdfFile.size > 8 * 1024 * 1024) { formError(form, 'The signed PDF must be no larger than 8 MB.'); return; }
-
-        function readFile(fileToRead, errorMessage) {
-          return new Promise(function (resolve, reject) {
-            var reader = new FileReader();
-            reader.onload = function () {
-              if (typeof reader.result !== 'string') { reject(new Error(errorMessage)); return; }
-              resolve(reader.result);
-            };
-            reader.onerror = function () { reject(new Error(errorMessage)); };
-            reader.readAsDataURL(fileToRead);
-          });
-        }
-
-        Promise.all([
-          readFile(file, 'The portal screenshot could not be read.'),
-          readFile(signedPdfFile, 'The signed PDF could not be read.')
-        ]).then(function (fileData) {
-          var previous = cloneValue(current);
-          current.dispatchMode = 'Portal';
-          current.dispatchRef = String(fd.get('dispatchRef') || '').trim();
-          current.dispatchedAt = new Date(dispatchedMs).toISOString();
-          current.stageSince = current.dispatchedAt;
-          current.status = 'dispatched';
-          current.updatedAt = nowISO();
-          logEvent(current, 'Dispatched via Portal', {
-            note: [String(fd.get('note') || '').trim(), 'Portal screenshot attached: ' + file.name,
-              'Signed PDF attached: ' + signedPdfFile.name].filter(Boolean).join(' · ')
-          });
-          finish('Tech 8 - Warranty letter dispatched', {
-            portalScreenshot: { letterId: current.id, name: file.name, type: file.type, data: fileData[0] },
-            signedPdf: { letterId: current.id, name: signedPdfFile.name, data: fileData[1] }
-          }).then(function (saved) {
-            if (!saved) Object.assign(current, previous);
-          });
-        }).catch(function (err) {
-          formError(form, err.message || 'The dispatch attachments could not be read.');
+        var previous = cloneValue(current);
+        current.dispatchMode = 'Portal';
+        current.dispatchRef = String(fd.get('dispatchRef') || '').trim();
+        current.dispatchedAt = new Date(dispatchedMs).toISOString();
+        current.stageSince = current.dispatchedAt;
+        current.status = 'dispatched';
+        current.updatedAt = nowISO();
+        logEvent(current, 'Portal accepted and dispatched', {
+          note: String(fd.get('note') || '').trim()
+        });
+        return finish('Tech 8 - Warranty letter accepted and dispatched').then(function (saved) {
+          if (!saved) Object.assign(current, previous);
+          return saved;
         });
       });
   }
@@ -2123,14 +2100,15 @@
     var l = byId(id);
     if (!l) return;
     if (isWarrantyLetter(l)) {
-      if (!window.confirm('Reopen this dispatch entry? The letter will return to Portal accepted and stay on the board.')) return;
-      l.status = 'portal_accepted';
+      if (!window.confirm('Reopen this dispatch entry? The letter will return to Uploaded to portal and stay on the board.')) return;
+      l.status = 'portal_submitted';
+      l.portalDecision = '';
       l.dispatchedAt = null;
       l.dispatchMode = '';
       l.dispatchRef = '';
       l.stageSince = nowISO();
       l.updatedAt = nowISO();
-      logEvent(l, 'Dispatch entry reopened — portal accepted');
+      logEvent(l, 'Dispatch entry reopened — returned to uploaded to portal');
       finish('Dispatch entry reopened');
       return;
     }

@@ -1232,22 +1232,14 @@ async function handleApi(req, res, url) {
       const currentById = new Map(currentLetters.map((letter) => [String(letter.id), letter]));
       const missingSignedPdf = body.letters.some((letter) => {
         const previous = currentById.get(String(letter.id));
-        return letter.status === 'dispatched' && (!previous || previous.status !== 'dispatched') &&
+        return letter.status === 'dispatched' &&
+          letter.fromSection !== 'Tech 8 - Warranty' &&
+          (!previous || previous.status !== 'dispatched') &&
           (!signedPdf || signedPdf.letterId !== String(letter.id));
       });
       if (missingSignedPdf) {
         db.exec('ROLLBACK');
         return sendJson(res, 400, { error: 'Attach the signed letter PDF when dispatching a letter.' });
-      }
-      const missingPortalScreenshot = body.letters.some((letter) => {
-        const previous = currentById.get(String(letter.id));
-        return letter.fromSection === 'Tech 8 - Warranty' && letter.status === 'dispatched' &&
-          (!previous || previous.status !== 'dispatched') &&
-          (!portalScreenshot || portalScreenshot.letterId !== String(letter.id));
-      });
-      if (missingPortalScreenshot) {
-        db.exec('ROLLBACK');
-        return sendJson(res, 400, { error: 'Attach a portal screenshot when dispatching a Tech 8 - Warranty letter.' });
       }
       const activeSections = new Set(body.settings.sections || []);
       const assigned = db.prepare("SELECT DISTINCT section_name FROM accounts WHERE role = 'section_user' AND section_name IS NOT NULL").all();

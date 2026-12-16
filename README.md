@@ -3,9 +3,10 @@
 A four-page portal for tracking letters that come to the Technical Section from the tech
 sections, through drafting and signature, until they are dispatched.
 
-**Tech 8 - Warranty** letters use a separate workflow: received, draft preparation, portal upload,
-portal accepted or rejected (rejections return to draft preparation), then dispatch with a required
-portal-page screenshot and signed letter PDF.
+**Tech 8 - Warranty** letters use a separate workflow: received, draft preparation, officer submission
+and signature, portal upload, then portal acceptance or rejection. Rejection returns the letter to
+portal upload for resubmission. Acceptance moves the letter directly to dispatched without requiring
+a portal screenshot or signed-letter PDF.
 
 - **`index.html` — status board.** Read-only view of where every letter is right now.
 - **`admin.html` — admin console.** The register: enter letters, move them, dispatch them.
@@ -134,11 +135,12 @@ their corresponding register dates.
 ### Tech 8 - Warranty
 
 1. Receive the letter from the section and start draft preparation.
-2. Record the upload to the portal.
-3. Record the portal decision. A rejection is logged and returns the letter to draft preparation;
-   acceptance moves it to **Portal accepted**.
-4. Dispatch the accepted letter with a required PNG or JPG screenshot of the portal page. The
-   screenshot is retained with the letter and shown in its details.
+2. Submit the draft to an officer and record the signature.
+3. Record the signed letter's upload to the portal.
+4. Record the portal decision.
+   - Rejection stays in **Uploaded to portal** and can be uploaded again.
+   - Acceptance records the dispatch date and moves the letter directly to **Dispatched**.
+5. No portal screenshot or signed-letter PDF upload is required for Tech 8 dispatch.
 
 ## Settings and backup
 
