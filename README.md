@@ -8,8 +8,8 @@ and signature, portal upload, then portal acceptance or rejection. Rejection ret
 portal upload for resubmission. Acceptance moves the letter directly to dispatched without requiring
 a portal screenshot or signed-letter PDF.
 
-- **`index.html` — status board.** Shows letter counts by current stage; select a stage to see its letters.
-- **`admin.html` — admin console.** The register: enter letters, move them, dispatch them.
+- **`index.html` — status board.** Shows locomotive population by model and the separate manually recorded total video count, plus letter counts by current stage; select a stage to see its letters.
+- **`admin.html` — admin console.** The register: enter letters, move them, dispatch them, and manage locomotive population and the separate video total.
 - **`management.html` — Management.** Maintains the list of sections and administrator-managed user accounts.
 - **`section.html` — Section portal.** Section users submit letters and view/download only letters for their assigned section.
 
@@ -146,7 +146,10 @@ their corresponding register dates.
 
 Settings covers the shed and section names, the default recorded-by name, the letter reference prefix,
 the officers, the dispatch routes (including **Handed Over**), the number of days after which a
-pending letter is marked delayed, and a backup panel.
+pending letter is marked delayed, and a backup panel. In the admin console, **Locomotive population**
+manages model names, population figures, and PNG/JPG thumbnails. **Videos uploaded** separately manages
+one manually entered overall video count; it is not associated with individual models. These records
+are part of settings and are included in ZIP backups.
 
 ## Where the data lives — read this before real use
 

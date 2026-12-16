@@ -20,6 +20,8 @@
   var HOUR = 3600000;
   var DAY = 24 * HOUR;
   var ARCHIVE_MS = 48 * HOUR; /* dispatched letters leave the board after 2 days */
+  var MAX_LOCO_THUMBNAIL_BYTES = 2 * 1024 * 1024;
+  var MAX_LOCO_THUMBNAIL_DATA_LENGTH = 3 * 1024 * 1024;
   var USERNAME_RE = /^[A-Za-z0-9._-]{3,24}$/;
 
   /* Sections of the Technical Section that send letters in. Managed on management.html. */
@@ -70,7 +72,9 @@
     sections: TECH_SECTIONS.slice(),
     officers: ['ADEE-1', 'ADEE-2', 'DEE', 'Sr.DEE'],
     modes: ['E-Office', 'Email', 'Telegram', 'Post', 'Handed Over'],
-    slaDays: 3
+    slaDays: 3,
+    locoModels: [],
+    videosUploadedTotal: 0
   };
 
   var STATUS = {
@@ -432,6 +436,24 @@
     settings.modes = cleanList(settings.modes, DEFAULT_SETTINGS.modes);
     if (settings.modes.indexOf('Handed Over') < 0) settings.modes.push('Handed Over');
     settings.slaDays = Math.min(30, Math.max(1, Number(settings.slaDays) || DEFAULT_SETTINGS.slaDays));
+    var videosUploadedTotal = Number(source.videosUploadedTotal);
+    settings.videosUploadedTotal = Number.isSafeInteger(videosUploadedTotal) && videosUploadedTotal >= 0
+      ? videosUploadedTotal : 0;
+    settings.locoModels = (Array.isArray(source.locoModels) ? source.locoModels : [])
+      .filter(function (model) { return model && typeof model === 'object'; })
+      .map(function (model, index) {
+        var thumbnail = String(model.thumbnail || '');
+        if (thumbnail.length > MAX_LOCO_THUMBNAIL_DATA_LENGTH ||
+            !/^data:image\/(?:png|jpeg);base64,[A-Za-z0-9+/]+=*$/.test(thumbnail)) thumbnail = '';
+        var population = Number(model.population);
+        return {
+          id: String(model.id || 'loco-' + index),
+          model: String(model.model || '').trim().slice(0, 100),
+          population: Number.isSafeInteger(population) && population >= 0 ? population : 0,
+          thumbnail: thumbnail
+        };
+      })
+      .filter(function (model) { return !!model.model; });
 
     var letters = (Array.isArray(data.letters) ? data.letters : [])
       .filter(function (l) { return l && typeof l === 'object' && l.id; })
@@ -839,6 +861,30 @@
      Status board
      --------------------------------------------------------- */
 
+  function renderLocoPopulation() {
+    var region = $('[data-region="loco-population"]');
+    if (!region) return;
+    var models = state.settings.locoModels || [];
+    var population = models.reduce(function (total, model) { return total + model.population; }, 0);
+    region.innerHTML = '<div class="loco-panel-head">' +
+      '<div><h2>Locomotive population</h2><p>Fleet population by model and the separate total number of videos uploaded</p></div>' +
+      '<div class="loco-totals">' +
+      '<div><span>Total population</span><strong>' + population.toLocaleString('en-IN') + '</strong></div>' +
+      '<div><span>Videos uploaded</span><strong>' + state.settings.videosUploadedTotal.toLocaleString('en-IN') + '</strong></div>' +
+      '</div></div>' +
+      (models.length
+        ? '<div class="loco-model-grid">' + models.map(function (model) {
+          var thumbnail = model.thumbnail
+            ? '<img class="loco-thumbnail" src="' + esc(model.thumbnail) + '" alt="' + esc(model.model) + ' thumbnail">'
+            : '<div class="loco-thumbnail loco-thumbnail-empty" aria-label="No thumbnail">No image</div>';
+          return '<article class="loco-model-card">' + thumbnail +
+            '<div class="loco-model-info"><h3>' + esc(model.model) + '</h3>' +
+            '<div class="loco-model-values"><p><span>Population</span><strong>' + model.population.toLocaleString('en-IN') + '</strong></p></div></div>' +
+            '</article>';
+        }).join('') + '</div>'
+        : '<p class="loco-empty">Locomotive model information has not been added yet.</p>');
+  }
+
   function renderStats() {
     var region = $('[data-region="stats"]');
     if (!region) return;
@@ -1037,6 +1083,7 @@
   }
 
   function refreshView() {
+    renderLocoPopulation();
     renderStats();
     renderBoard();
     renderFootnote();
@@ -3172,6 +3219,177 @@
     loadAuditEvents('');
   }
 
+  function openLocoModels() {
+    if (!isAdministrator()) return;
+    var models = state.settings.locoModels || [];
+    var rows = models.length ? models.map(function (model) {
+      return '<article class="loco-admin-row">' +
+        (model.thumbnail
+          ? '<img class="loco-admin-thumbnail" src="' + esc(model.thumbnail) + '" alt="">'
+          : '<div class="loco-admin-thumbnail loco-thumbnail-empty">No image</div>') +
+        '<div class="loco-admin-info"><h3>' + esc(model.model) + '</h3>' +
+        '<span>Population: ' + model.population.toLocaleString('en-IN') + '</span></div>' +
+        '<div class="loco-admin-actions">' +
+        btnAction('edit-loco-model', model.id, 'Edit', '') +
+        btnAction('delete-loco-model', model.id, 'Delete', 'btn-danger') +
+        '</div></article>';
+    }).join('') : '<p class="loco-empty">No locomotive models have been added.</p>';
+
+    openModal('<div class="modal-head">' +
+      '<div><p class="modal-eyebrow">Fleet information</p><h2>Locomotive models</h2></div>' +
+      '<button class="icon-btn" type="button" data-action="close-modal" aria-label="Close">' + iconClose() + '</button>' +
+      '</div><div class="modal-body"><p class="form-note">Manage each model name, population, and thumbnail. Enter video totals separately.</p>' +
+      '<div class="loco-admin-list">' + rows + '</div></div>' +
+      '<div class="modal-foot"><button class="btn" type="button" data-action="close-modal">Close</button>' +
+      '<button class="btn btn-primary" type="button" data-action="add-loco-model">Add locomotive model</button></div>');
+  }
+
+  function openVideosUploadedForm() {
+    if (!isAdministrator()) return;
+    openModal('<form class="modal-form">' +
+      '<div class="modal-head"><div><p class="modal-eyebrow">Fleet information</p><h2>Videos uploaded</h2></div>' +
+      '<button class="icon-btn" type="button" data-action="close-modal" aria-label="Close">' + iconClose() + '</button></div>' +
+      '<div class="modal-body"><label class="field"><span>Total videos uploaded</span>' +
+      '<input type="number" name="videosUploadedTotal" min="0" step="1" value="' +
+      esc(String(state.settings.videosUploadedTotal)) + '" required></label>' +
+      '<p class="form-note">Enter the overall count manually. This figure is not assigned to an individual locomotive model.</p>' +
+      '<p class="form-error" data-form-error hidden></p></div>' +
+      '<div class="modal-foot"><button class="btn" type="button" data-action="close-modal">Cancel</button>' +
+      '<button class="btn btn-primary" type="submit">Save video count</button></div></form>',
+    function (fd, form) {
+      var total = Number(fd.get('videosUploadedTotal'));
+      if (!Number.isSafeInteger(total) || total < 0) {
+        formError(form, 'The total video count must be a whole number of zero or more.');
+        return;
+      }
+
+      var previous = state.settings.videosUploadedTotal;
+      state.settings.videosUploadedTotal = total;
+      return persist().then(function (saved) {
+        if (!saved) return;
+        closeModal();
+        syncShell();
+        refreshAdmin();
+        toast('Video count saved');
+      }).catch(function (err) {
+        state.settings.videosUploadedTotal = previous;
+        formError(form, err.message || 'The video count could not be saved.');
+      });
+    });
+  }
+
+  function openLocoModelForm(id) {
+    if (!isAdministrator()) return;
+    var model = id ? (state.settings.locoModels || []).filter(function (item) { return item.id === id; })[0] : null;
+    if (id && !model) {
+      toast('This locomotive model no longer exists.');
+      openLocoModels();
+      return;
+    }
+
+    openModal('<form class="modal-form">' +
+      '<div class="modal-head"><div><p class="modal-eyebrow">Fleet information</p><h2>' +
+      (model ? 'Edit locomotive model' : 'Add locomotive model') + '</h2></div>' +
+      '<button class="icon-btn" type="button" data-action="close-modal" aria-label="Close">' + iconClose() + '</button></div>' +
+      '<div class="modal-body"><div class="form-grid">' +
+      '<label class="field span-2"><span>Locomotive model</span><input name="model" maxlength="100" value="' +
+      esc(model ? model.model : '') + '" required></label>' +
+      '<label class="field"><span>Population</span><input type="number" name="population" min="0" step="1" value="' +
+      esc(model ? String(model.population) : '') + '" required></label>' +
+      '<label class="field span-2"><span>Thumbnail (PNG or JPG, up to 2 MB)' +
+      (model && model.thumbnail ? ' — leave empty to keep current image' : '') + '</span>' +
+      '<input type="file" name="thumbnail" accept=".png,.jpg,.jpeg,image/png,image/jpeg"' +
+      (model && model.thumbnail ? '' : ' required') + '></label>' +
+      (model && model.thumbnail ? '<div class="loco-form-preview span-2"><img src="' + esc(model.thumbnail) + '" alt="Current model thumbnail"></div>' : '') +
+      '</div><p class="form-error" data-form-error hidden></p></div>' +
+      '<div class="modal-foot"><button class="btn" type="button" data-action="loco-models">Cancel</button>' +
+      '<button class="btn btn-primary" type="submit">' + (model ? 'Save model' : 'Add model') + '</button></div></form>',
+    function (fd, form) {
+      var name = String(fd.get('model') || '').trim();
+      var population = Number(fd.get('population'));
+      var fileInput = form.querySelector('input[name="thumbnail"]');
+      var file = fileInput && fileInput.files && fileInput.files[0];
+      if (!name) { formError(form, 'Enter the locomotive model.'); return; }
+      if (!Number.isSafeInteger(population) || population < 0) {
+        formError(form, 'Population must be a whole number of zero or more.');
+        return;
+      }
+      if ((state.settings.locoModels || []).some(function (item) {
+        return item.id !== (model && model.id) && item.model.toLowerCase() === name.toLowerCase();
+      })) {
+        formError(form, 'A locomotive model with this name already exists.');
+        return;
+      }
+      if (file && (file.size > MAX_LOCO_THUMBNAIL_BYTES ||
+          !(/\.(png)$/i.test(file.name) && file.type === 'image/png') &&
+          !(/\.(jpe?g)$/i.test(file.name) && file.type === 'image/jpeg'))) {
+        formError(form, 'Choose a PNG or JPG thumbnail no larger than 2 MB.');
+        return;
+      }
+
+      function save(thumbnail) {
+        var previous = cloneValue(state.settings.locoModels || []);
+        var next = {
+          id: model ? model.id : uid(),
+          model: name,
+          population: population,
+          thumbnail: thumbnail || ''
+        };
+        var models = previous.filter(function (item) { return item.id !== next.id; });
+        models.push(next);
+        state.settings.locoModels = models;
+        return persist().then(function () {
+          syncShell();
+          refreshAdmin();
+          openLocoModels();
+          toast(model ? 'Locomotive model updated' : 'Locomotive model added');
+          return true;
+        }).catch(function (err) {
+          state.settings.locoModels = previous;
+          formError(form, err.message || 'The locomotive model could not be saved.');
+          return false;
+        });
+      }
+
+      if (!file) return save(model ? model.thumbnail : '');
+      return new Promise(function (resolve) {
+        var reader = new FileReader();
+        reader.onload = function () {
+          if (typeof reader.result !== 'string' ||
+              reader.result.length > MAX_LOCO_THUMBNAIL_DATA_LENGTH ||
+              !/^data:image\/(?:png|jpeg);base64,[A-Za-z0-9+/]+=*$/.test(reader.result)) {
+            formError(form, 'The thumbnail could not be read as a PNG or JPG image.');
+            resolve(false);
+            return;
+          }
+          resolve(save(reader.result));
+        };
+        reader.onerror = function () {
+          formError(form, 'The thumbnail could not be read.');
+          resolve(false);
+        };
+        reader.readAsDataURL(file);
+      });
+    });
+  }
+
+  function deleteLocoModel(id) {
+    if (!isAdministrator()) return;
+    var previous = cloneValue(state.settings.locoModels || []);
+    var model = previous.filter(function (item) { return item.id === id; })[0];
+    if (!model || !window.confirm('Delete the locomotive model "' + model.model + '"?')) return;
+    state.settings.locoModels = previous.filter(function (item) { return item.id !== id; });
+    persist().then(function () {
+      syncShell();
+      refreshAdmin();
+      openLocoModels();
+      toast('Locomotive model deleted');
+    }).catch(function (err) {
+      state.settings.locoModels = previous;
+      toast(err.message || 'The locomotive model could not be deleted.');
+    });
+  }
+
   function openSettings() {
     if (!isAdministrator()) return;
     var s = state.settings;
@@ -3248,7 +3466,9 @@
       sections: state.settings.sections.slice(),
       officers: cleanList(String(fd.get('officers') || ''), DEFAULT_SETTINGS.officers),
       modes: cleanList(String(fd.get('modes') || ''), DEFAULT_SETTINGS.modes),
-      slaDays: Math.min(30, Math.max(1, Number(fd.get('slaDays')) || DEFAULT_SETTINGS.slaDays))
+      slaDays: Math.min(30, Math.max(1, Number(fd.get('slaDays')) || DEFAULT_SETTINGS.slaDays)),
+      locoModels: state.settings.locoModels.slice(),
+      videosUploadedTotal: state.settings.videosUploadedTotal
     };
 
     state.settings = next;
@@ -3532,6 +3752,21 @@
         break;
       case 'audit-log':
         openAuditLog();
+        break;
+      case 'loco-models':
+        openLocoModels();
+        break;
+      case 'videos-uploaded':
+        openVideosUploadedForm();
+        break;
+      case 'add-loco-model':
+        openLocoModelForm('');
+        break;
+      case 'edit-loco-model':
+        openLocoModelForm(id);
+        break;
+      case 'delete-loco-model':
+        deleteLocoModel(id);
         break;
       case 'audit-log-more':
         loadAuditEvents(id);
