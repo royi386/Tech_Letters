@@ -132,6 +132,7 @@
   var activitySearchTimer = null;
   var modalEl = null;
   var modalSubmit = null;
+  var modalLetterId = '';
 
   /* ---------------------------------------------------------
      Small utilities
@@ -481,6 +482,7 @@
       } : null,
       signedPdfName: String(raw.signedPdfName || '').trim(),
       portalScreenshotName: String(raw.portalScreenshotName || '').trim(),
+      portalDecision: raw.portalDecision === 'rejected' ? 'rejected' : '',
       history: letters,
       createdAt: isoOrNull(raw.createdAt) || nowISO(),
       updatedAt: isoOrNull(raw.updatedAt) || nowISO()
@@ -1197,11 +1199,12 @@
       '</div>');
   }
 
-  function openAdminLetter(id) {
+  function openAdminLetter(id, skipActivity) {
     if (!isAuthorized('admin')) return;
     var l = byId(id);
     if (!l) return;
-    recordActivity('letter_viewed', { targetId: id });
+    modalLetterId = id;
+    if (!skipActivity) recordActivity('letter_viewed', { targetId: id });
 
     var steps = [];
     if (isWarrantyLetter(l)) {
@@ -1250,7 +1253,6 @@
 
     openModal('<div class="modal-head">' +
       '<div><p class="modal-eyebrow">Letter ' + esc(l.refNo) + '</p><h2>' + esc(l.subject) + '</h2></div>' +
-      '<button class="icon-btn" type="button" data-action="close-modal" aria-label="Close">' + iconClose() + '</button>' +
       '</div>' +
       '<div class="modal-body">' +
       statusBanner(l) +
@@ -1263,7 +1265,7 @@
       '<button class="btn btn-danger" type="button" data-action="delete-letter" data-id="' + esc(l.id) + '">Delete</button>' +
       '<span class="spacer"></span>' +
       '<button class="btn" type="button" data-action="edit-letter" data-id="' + esc(l.id) + '">Edit details</button>' +
-      '<button class="btn btn-primary" type="button" data-action="close-modal">Done</button>' +
+      '<button class="btn btn-primary" type="button" data-action="close-letter-modal">Close</button>' +
       '</div>');
   }
 
@@ -1609,9 +1611,15 @@
         var screenshotLetter = byId(extra.portalScreenshot.letterId);
         if (screenshotLetter) screenshotLetter.portalScreenshotName = extra.portalScreenshot.name;
       }
-      closeModal();
       syncShell();
       refreshCurrentPage();
+      var letterId = modalLetterId;
+      if (letterId && page === 'admin' && isAuthorized('admin') && byId(letterId)) {
+        openAdminLetter(letterId, true);
+      } else {
+        modalLetterId = '';
+        closeModal();
+      }
       if (message) toast(message);
       return true;
     }).catch(function (err) {
@@ -3482,6 +3490,15 @@
     if (formActivities[action]) recordActivity('form_opened', { form: formActivities[action] });
     switch (action) {
       case 'close-modal':
+        if (modalLetterId && page === 'admin' && byId(modalLetterId)) {
+          openAdminLetter(modalLetterId, true);
+        } else {
+          modalLetterId = '';
+          closeModal();
+        }
+        break;
+      case 'close-letter-modal':
+        modalLetterId = '';
         closeModal();
         break;
       case 'audit-log':
@@ -3668,6 +3685,7 @@
       });
       modalEl.addEventListener('close', function () {
         modalSubmit = null;
+        modalLetterId = '';
         modalEl.innerHTML = '';
       });
     }
